@@ -1,0 +1,61 @@
+# Roadmap
+
+## Next: netplay
+
+1. **USB netplay on hardware** (needs a SummerCart64 and `sc64deployer`; Ares doesn't emulate the
+   cartridge's USB):
+   - On the N64, an SC64 USB driver. It shares the cartridge bus with the game's ROM and audio reads.
+   - On the computer, a relay between USB and the internet (UDP).
+   - Lockstep: the consoles swap inputs every tick with a small fixed input delay, plus the per-tick
+     checksums so a desync is caught on the tick it happens.
+   - A "waiting for player 2" screen at boot until both consoles are connected.
+   - Then the player 2 mirror stand-in (`MIRROR_DELAY_FRAMES` in `src/hook.c`) goes.
+2. **One-console hardware test:** the computer plays player 2 from a recorded route over USB, which
+   tests the whole input path before a second console is involved.
+3. **Two consoles on a home network, then over the internet.** Measure performance on hardware,
+   mainly graphics (RDP) time, which Ares doesn't measure, then try further performance levers such as
+   RDP settings and microcode.
+
+Lockstep adds input delay: roughly one 33 ms tick per 33 ms of one-way latency, plus a margin for
+jitter. Fine within a region, noticeable across continents. Rollback netcode would hide it by
+re-running several ticks of logic in one frame; that probably doesn't fit in the 10-15 ms of idle time
+per pass measured in Ares, but measure it before ruling it out.
+
+## Later: snapshot resync
+
+One console sends its game state to the other, which loads it and carries on in lockstep. The object
+pool alone is about 145 KiB (240 x `0x26C`), so a snapshot is a few hundred KiB: a short pause. The
+work is finding every piece of state the logic reads; the per-tick checksum shows what was missed.
+
+It recovers from a dropped connection or a desync, and it is the base for the stretch goal below.
+
+## Stretch goal: players in different stages
+
+SM64 holds one level in memory, so with lockstep both players are always in the same level: in Kaze's
+hack, when one player enters a painting, both warp (tick 3337 of `routes/castle.log`). The plan for
+separate stages:
+
+- While the players are in different stages, each console runs only its own stage. The consoles send
+  each other events: a star collected, a death, a level entered. Star, key and door flags are bits, so
+  the two save files merge by ORing them.
+- When one player enters the other's stage, the consoles go back to lockstep. Events can't rebuild that
+  stage, which has been running on the other console (enemies moved, coins collected, the random seed
+  advanced), so the joining console needs an exact copy:
+  - **Reload on join (first version, castle only):** both consoles reload the area together with both
+    players' positions. Loading an area from the same inputs gives the same result on both. It resets
+    the area's enemies and coins, which is fine in the castle but loses a player's progress in a course.
+  - **Snapshot join (anywhere):** the host console sends its state (see snapshot resync above).
+- Changes to Kaze's hack, from the binary only: warp only the player who entered, and run a world with
+  the other player parked (absent).
+
+## Not planned: sm64coopdx's approach
+
+sm64coopdx has each client simulate its own stage and replicate objects between clients. It suits a
+PC with source code; for this project:
+
+- Every kind of object needs its own sync rules (which client owns it, which fields are sent), which
+  needs the game's source: a rewrite for the N64 rather than a patch over Kaze's hack.
+- Packaging object state costs CPU every frame on the hardware we're trying to speed up.
+- The clients' worlds can disagree (both players kill the same Goomba), which needs conflict rules.
+
+Its one real advantage is that a player's own character never waits for the network (no input delay).

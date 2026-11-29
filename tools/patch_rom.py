@@ -61,6 +61,22 @@ FIXED_TICK_CALL_HOOKS = (
     (0x801563B8, 0x8020CFA0, "tick_play_mode_time"),        # play_mode_normal: osGetTime
 )
 
+# (ROM offset, original word, blob function): GEO_SWITCH_CASE commands in the room levels' geo layouts
+# whose callback is Kaze's geo_switch_area (0x8019E7B8). src/room.c keeps both players' rooms updated.
+FIXED_TICK_DATA_POINTERS = (
+    (0x3829B4, 0x8019E7B8, "room_geo_switch_area"),
+    (0x3CF6B4, 0x8019E7B8, "room_geo_switch_area"),
+    (0x3CFB0C, 0x8019E7B8, "room_geo_switch_area"),
+    (0x3CFEC4, 0x8019E7B8, "room_geo_switch_area"),
+    (0x3E6774, 0x8019E7B8, "room_geo_switch_area"),
+)
+
+# (function address, its first two words, blob function): the function's start becomes a jump to ours
+# (same arguments and caller). src/render_state.c.
+FIXED_TICK_FUNCTION_REPLACEMENTS = (
+    (0x8019E76C, (0x24010001, 0x1481000F), "anim_state_switch"),  # geo_switch_anim_state
+)
+
 # (address, original word, blob function): a call placed over an instruction that isn't a call.
 FIXED_TICK_CALL_INSERTS = (
     # play_mode_normal's camera block (0x801565F0-0x8015662C) updates only the camera of the view
@@ -113,6 +129,12 @@ def jal(call_site, target):
     if (call_site & 0xF0000000) != (target & 0xF0000000):
         sys.exit(f"jal at {call_site:#x} cannot reach {target:#x}")
     return 0x0C000000 | ((target >> 2) & 0x03FFFFFF)
+
+
+def j(site, target):
+    if (site & 0xF0000000) != (target & 0xF0000000):
+        sys.exit(f"j at {site:#x} cannot reach {target:#x}")
+    return 0x08000000 | ((target >> 2) & 0x03FFFFFF)
 
 
 def replace(rom, offset, expected, new, what):
@@ -168,6 +190,8 @@ def main():
                         help="keep Kaze's real-time logic scheduling")
     parser.add_argument("--single-view", action="store_true",
                         help="draw one player's view full screen instead of the split screen")
+    parser.add_argument("--no-room-fix", action="store_true",
+                        help="keep Kaze's room callback (for showing that the room test catches it)")
     args = parser.parse_args()
     check_layout(args)
     if args.loader_ram != LOADER_CAVE:
@@ -192,10 +216,15 @@ def main():
     call_hooks = CALL_HOOKS
     call_inserts = ()
     word_patches = ()
+    data_pointers = ()
+    replacements = ()
     if not args.realtime_ticks:
         call_hooks += FIXED_TICK_CALL_HOOKS
         call_inserts += FIXED_TICK_CALL_INSERTS
         word_patches += FIXED_TICK_WORD_PATCHES
+        replacements += FIXED_TICK_FUNCTION_REPLACEMENTS
+        if not args.no_room_fix:
+            data_pointers += FIXED_TICK_DATA_POINTERS
     if args.single_view:
         call_hooks += SINGLE_VIEW_CALL_HOOKS
         word_patches += SINGLE_VIEW_WORD_PATCHES
@@ -211,6 +240,12 @@ def main():
         replace_word(rom, site, original, jal(site, blob_function(name)), f"call to {name}")
     for address, original, new, why in word_patches:
         replace_word(rom, address, original, new, why)
+    for address, (first, second), name in replacements:
+        replace(rom, rom_offset(address), struct.pack(">II", first, second),
+                struct.pack(">II", j(address, blob_function(name)), 0), f"replace function with {name}")
+    for offset, original, name in data_pointers:
+        replace(rom, offset, struct.pack(">I", original), struct.pack(">I", blob_function(name)),
+                f"geo layout pointer to {name}")
     replace(rom, rom_offset(LOADER_CAVE), LOADER_CAVE_ORIGINAL, loader, "loader")
     replace(rom, args.blob_rom, b"\xff" * args.blob_size, blob, "blob")
 

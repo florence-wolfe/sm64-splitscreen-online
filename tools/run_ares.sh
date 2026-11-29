@@ -24,8 +24,18 @@ mkdir -p "$out"
 pid=$!
 trap 'kill $pid 2>/dev/null || true' EXIT
 
+# Put the window on the second display, in front, once it exists (see tools/ares_place_window.js).
+for _ in $(seq 50); do
+    [[ -n $(osascript -l JavaScript "$tools/ares_window_id.js") ]] && break
+    sleep 0.2
+done
+osascript -l JavaScript "$tools/ares_place_window.js" >/dev/null 2>&1 ||
+    echo "run_ares.sh: couldn't move the Ares window (Accessibility permission?)" >&2
+
 start=$SECONDS
+# Done when Ares has exited (for example its window was closed) or the log reached STOP_AT_TICK.
 done_yet() {
+    ! kill -0 "$pid" 2>/dev/null && return 0
     [[ -n ${STOP_AT_TICK:-} ]] && grep -q "^sum $STOP_AT_TICK " "$out/ares.log"
 }
 shoot() {
@@ -42,7 +52,10 @@ for t in "$@"; do
 done
 # SHOT_AT_TICKS="N M ..." also screenshots when the log reaches those logic ticks.
 for tick in ${SHOT_AT_TICKS:-}; do
-    while (( SECONDS - start < seconds )) && ! grep -q "^sum $tick " "$out/ares.log"; do sleep 0.1; done
+    while (( SECONDS - start < seconds )) && ! grep -q "^sum $tick " "$out/ares.log"; do
+        kill -0 "$pid" 2>/dev/null || break 2
+        sleep 0.1
+    done
     shoot "tick-$tick"
 done
 while (( SECONDS - start < seconds )) && ! done_yet; do sleep 0.2; done

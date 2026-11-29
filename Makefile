@@ -16,7 +16,12 @@ FIXED_TICKS ?= 1
 # VIEW=1 or VIEW=2 draws only that player's view, full screen (src/view.c); unset keeps Kaze's split
 # screen.
 VIEW ?=
-BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(VIEW),/view$(VIEW))
+# RECORD=1 logs player 1's input over IS-Viewer; REPLAY=<log> plays such a log back (src/replay.c).
+RECORD ?= 0
+REPLAY ?=
+# ROOM_FIX=0 keeps Kaze's room callback (src/room.c), to show the room test catches its divergence.
+ROOM_FIX ?= 1
+BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(VIEW),/view$(VIEW))
 OUT := $(BUILD_DIR)/sm64-splitscreen-online.z64
 
 CC      := mips64-elf-gcc
@@ -41,6 +46,10 @@ CFLAGS += -DREALTIME_TICKS
 PATCH_FLAGS += --realtime-ticks
 endif
 
+ifeq ($(ROOM_FIX),0)
+PATCH_FLAGS += --no-room-fix
+endif
+
 ifneq ($(VIEW),)
 ifeq ($(filter 1 2,$(VIEW)),)
 $(error VIEW must be 1 or 2)
@@ -56,6 +65,22 @@ else
 BLOB_SOURCES := $(filter-out src/autoplay.c,$(wildcard src/*.c))
 endif
 BLOB_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(BLOB_SOURCES))
+
+ifeq ($(RECORD),1)
+CFLAGS += -DRECORD
+endif
+
+ifneq ($(REPLAY),)
+CFLAGS += -DREPLAY
+BLOB_OBJS += $(BUILD_DIR)/replay_inputs.o
+
+$(BUILD_DIR)/replay_inputs.c: $(REPLAY) tools/replay_to_c.py
+	@mkdir -p $(dir $@)
+	python3 tools/replay_to_c.py $(REPLAY) > $@
+
+$(BUILD_DIR)/replay_inputs.o: $(BUILD_DIR)/replay_inputs.c src/replay.h src/hack.h
+	$(CC) $(CFLAGS) -Isrc -c $< -o $@
+endif
 
 $(BUILD_DIR)/%.o: src/%.c $(wildcard src/*.h)
 	@mkdir -p $(dir $@)

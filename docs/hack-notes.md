@@ -119,8 +119,24 @@ idle.
   read by display code (`init_z_buffer`, `select_framebuffer`, `display_and_vsync`, `render_game`),
   and `render_game` recomputes it each frame (true for player 1 actions `0x1918`, `0x1319`, `0x131A`),
   so single-view builds set it to 1 after every `render_game`.
-- Drawing reads camera state left by the last `update_camera`, so each console updates its own
-  player's camera last.
+- Cameras: Kaze keeps a Lakitu state per player (array at `0x80224AC8`, `0xC0` bytes each). The scene's
+  camera node is filled by `geo_camera_main` (`0x801893E8`, the `GEO_CAMERA` callback in 46 geo
+  layouts) via `update_graph_node_camera` (`0x8018933C`), which copies pos (`+0x8C`), focus (`+0x80`)
+  and roll (`+0x7A`) from the Lakitu state of `gCamera`'s player. `update_camera` leaves `gCamera` at
+  the last camera updated, so single-view builds point `gCamera` (and `gCurrentArea + 0x24`) at the
+  local camera for the duration of `render_game` and restore both afterwards. The order the two
+  cameras update in doesn't change the game state; both consoles use player 1 then player 2.
+- Drawing writes `oAnimState` (`+0xF0`), and only for objects on screen, so two consoles drawing
+  different views disagree (the recorded castle route diverged at tick 2118 on a castle-grounds
+  object). `geo_switch_anim_state` (`0x8019E76C`, vanilla's) resets an out-of-range state to 0 when
+  it draws the object, and `geo_update_layer_transparency` (around `0x8019E5D8`) sets it to 0 or 1 from
+  `oOpacity`. A diagnostic build (`-DRENDER_WRITE_CHECK`, `src/render_check.c`) fingerprints objects
+  around `render_game`; on the castle route every drawing-time write was in this field. `src/
+  render_state.c` saves and restores every object's `oAnimState` around `render_game`, and
+  `geo_switch_anim_state` jumps to a C version that wraps an out-of-range state (modulo) instead of
+  writing it back, so incrementing animations such as coins still loop. Other drawing-time writers
+  that the castle route didn't hit: a per-draw counter at object `+0x1AE` (`0x801B2C0C`) and
+  vanilla's `geo_switch_bowser_eyes` (`oBowserEyesTimer`).
 - HUD: `render_hud` (`0x801D5130`, vanilla's flags in `0x80223594`) draws each player's lives
   (`0x801D4AC4`, a loop over the player count with y = `0xDE / (i + 1) - 8i`), power meter
   (`0x801D49B8`, a0 = player; `render_dl_power_meter` `0x801D459C` puts it at y = `y0 / (p + 1) -
@@ -130,10 +146,16 @@ idle.
   meter's y to `y0` for every player. Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
   head, `0x80220618` `*`, `0x8022061C` `%d`; `print_text` `0x801CA844`, `print_text_fmt_int`
   `0x801CA640`, `render_hud_tex_lut` `0x801D4250`, `render_hud_small_tex_lut` `0x801D4338`.
-- Rooms: `geo_switch_area` is `0x8019E7B8`, a geo callback in the level geo layouts. During drawing it
-  finds the floor under the Mario of `gCamera`'s player (`gCamera` at `0x80225518`, player index at
-  camera `+0x70`, set by `update_camera` `0x80187B48`) and stores its room in the per-player array at
-  `0x8024A6E0`. Both rooms need computing during logic for castle-interior levels.
+- Rooms: `geo_switch_area` is `0x8019E7B8`, the callback of the `GEO_SWITCH_CASE` commands at ROM
+  `0x3829B0`, `0x3CF6B0`, `0x3CFB08`, `0x3CFEC0` and `0x3E6770` (the room levels' geo layouts). During
+  drawing it finds the floor under the Mario of `gCamera`'s player (`gCamera` at `0x80225518`, player
+  index at camera `+0x70`, set by `update_camera` `0x80187B48`; `gMarioObject` `0x8024A5E0`), stores
+  the floor's room in the per-player array at `0x8024A6E0` (unless the floor belongs to an object), and
+  selects that room's geometry (`selectedCase` at node `+0x1E`). About a dozen places in the logic read
+  the array. Since a player's room only updated when their view was drawn, `src/room.c` replaces the
+  callback in those five layouts with one that runs Kaze's function for both players (pointing
+  `gCamera` at each player's camera with a scratch node) and then selects the geometry for the view
+  being drawn.
 
 ## State checksum (src/checksum.c)
 

@@ -23,17 +23,13 @@ static void update_player_camera(u8 *area, u32 player) {
 
 /* Kaze's code updates a player's camera only on the passes that draw that player's view, so a console
  * that skips the other player's view would never update their camera, and Mario's movement depends
- * on his camera's yaw. The order of the two updates doesn't change the game state (both orders gave
- * identical checksums), but drawing uses state the last update leaves behind, so a single-view
- * console updates its own player's camera last. */
+ * on his camera's yaw. update_camera leaves gCamera at the last camera updated, and drawing takes its
+ * camera from gCamera's player, so src/view.c points gCamera at the local player's camera just for
+ * drawing. The update order itself doesn't change the game state (checked both ways on the castle
+ * route), but every console uses the same one anyway. */
 void tick_update_cameras(u8 *area) {
-#ifdef LOCAL_PLAYER
-    update_player_camera(area, 1 - LOCAL_PLAYER);
-    update_player_camera(area, LOCAL_PLAYER);
-#else
     update_player_camera(area, 0);
     update_player_camera(area, 1);
-#endif
 }
 
 void tick_pace_frame(void) {

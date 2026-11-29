@@ -16,21 +16,13 @@ struct step {
 static const struct step script[] = {
     { 400, 2, BTN_START, 0, 0 }, /* title screen */
     { 560, 2, BTN_A, 0, 0 },     /* file select: the cursor starts on Game A */
-    /* Castle grounds once the intro is over (fixed-tick builds reach gameplay around pass 1900): run,
-     * jump, turn, run again with three jumps in a row, then curve away. */
-    { 2000, 120, 0, 0, 80 },
-    { 2030, 3, BTN_A, 0, 80 },
-    { 2120, 45, 0, 80, 0 },
-    { 2165, 120, 0, 0, 80 },
-    { 2200, 3, BTN_A, 0, 80 },
-    { 2212, 3, BTN_A, 0, 80 },
-    { 2224, 3, BTN_A, 0, 80 },
-    { 2290, 90, 0, -60, 60 },
+    /* Gameplay starts around pass 2330 (logic tick = pass - 436 from here on). Head for the castle. */
+    { 2360, 300, 0, -20, 80 },
 };
 
 /* Castle intro: B every 40 passes closes Peach's letter and Lakitu's dialog whenever they appear. */
 #define INTRO_B_FROM 620
-#define INTRO_B_TO 3600
+#define INTRO_B_TO 2340
 #define INTRO_B_EVERY 40
 
 /* Steps can overlap: their buttons combine, and the stick comes from whichever step sets one. The real

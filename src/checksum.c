@@ -20,6 +20,9 @@ static const struct {
 
 static u16 last_tick;
 static u32 last_action;
+static u32 last_rooms;
+
+extern s16 gMarioCurrentRooms[2];
 
 static u32 hash_words(u32 hash, const u8 *data, u32 bytes) {
     const u32 *words = (const u32 *)data;
@@ -37,6 +40,8 @@ void checksum_report(void) {
     last_tick = tick;
 
     u32 mario = hash_words(0x811C9DC5, gMarioStates, 2 * MARIO_STATE_SIZE);
+    /* Each player's room (src/room.c), which object logic reads; part of the players' state. */
+    mario = hash_words(mario, (const u8 *)gMarioCurrentRooms, sizeof(gMarioCurrentRooms));
     u32 objects = 0x811C9DC5;
     u32 active = 0;
     for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
@@ -54,11 +59,23 @@ void checksum_report(void) {
     isv_printf("sum %u rng=%x mario=%x obj=%x n=%u\n", tick, gRandomSeed16, mario, objects, active);
 
 #ifdef CHECKSUM_DUMP_TICK
-    /* Diagnostic (EXTRA_CFLAGS=-DCHECKSUM_DUMP_TICK=N): both MarioStates word by word, to find which
-     * field two builds disagree on. */
+    /* Diagnostic (EXTRA_CFLAGS=-DCHECKSUM_DUMP_TICK=N): both MarioStates and every active object's
+     * hashed words, to find which field two builds disagree on. */
     if (tick == CHECKSUM_DUMP_TICK) {
         for (u32 offset = 0; offset < 2 * MARIO_STATE_SIZE; offset += 4) {
             isv_printf("dump mario %x %x\n", offset, *(u32 *)(gMarioStates + offset));
+        }
+        for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+            const u8 *obj = gObjectPool + i * OBJECT_SIZE;
+            if (!(*(const s16 *)(obj + OBJ_ACTIVE_FLAGS) & ACTIVE_FLAG_ACTIVE)) {
+                continue;
+            }
+            for (u32 r = 0; r < sizeof(object_ranges) / sizeof(object_ranges[0]); r++) {
+                for (u32 offset = object_ranges[r].start; offset < object_ranges[r].end; offset += 4) {
+                    isv_printf("dump obj %u %x %x %x\n", i, *(u32 *)(obj + 0x20C), offset,
+                               *(u32 *)(obj + offset));
+                }
+            }
         }
     }
 #endif
@@ -69,5 +86,10 @@ void checksum_report(void) {
     if (action != last_action) {
         last_action = action;
         isv_printf("act %u %x\n", tick, action);
+    }
+    u32 rooms = ((u32)(u16)gMarioCurrentRooms[0] << 16) | (u16)gMarioCurrentRooms[1];
+    if (rooms != last_rooms) {
+        last_rooms = rooms;
+        isv_printf("room %u %d %d\n", tick, gMarioCurrentRooms[0], gMarioCurrentRooms[1]);
     }
 }

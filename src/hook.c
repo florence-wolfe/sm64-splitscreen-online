@@ -4,6 +4,8 @@
 #include "checksum.h"
 #include "hack.h"
 #include "perf.h"
+#include "render_state.h"
+#include "replay.h"
 #include "tick.h"
 #include "view.h"
 
@@ -19,8 +21,13 @@ void hook_controller_read(OSContPad *pads) {
     perf_pass_start();
     checksum_report();
     osContGetReadData(pads);
-#ifdef AUTOPLAY
+#if defined(REPLAY)
+    replay_apply(&pads[0], pass);
+#elif defined(AUTOPLAY)
     autoplay_apply(&pads[0], pass);
+#endif
+#ifdef RECORD
+    record_input(&pads[0], pass);
 #endif
     pass++;
 
@@ -45,7 +52,21 @@ void *hook_level_script_execute(void *cmd) {
 void hook_render_game(void) {
     u32 start = cpu_count();
     view_before_render();
+#ifdef RENDER_WRITE_CHECK
+    void render_check_before(void);
+    void render_check_after(void);
+    render_check_before();
+#endif
+#ifndef REALTIME_TICKS
+    render_state_save();
+#endif
     render_game();
+#ifndef REALTIME_TICKS
+    render_state_restore();
+#endif
+#ifdef RENDER_WRITE_CHECK
+    render_check_after();
+#endif
     view_after_render();
     perf_add(PERF_RENDER, cpu_count() - start);
 }

@@ -1,0 +1,16 @@
+/* Per-pass timing of the game loop, reported over IS-Viewer every PERF_REPORT_PASSES passes. */
+#pragma once
+
+#include "cpu.h"
+
+enum perf_part {
+    PERF_LEVEL_SCRIPT, /* level_script_execute, which includes render_game */
+    PERF_RENDER,       /* render_game */
+    PERF_VSYNC,        /* display_and_vsync and the pacing wait after it */
+};
+
+/* Call once per game-loop pass, at the same point each time. */
+void perf_pass_start(void);
+
+/* Adds count CPU Count ticks to part of the pass in progress. */
+void perf_add(enum perf_part part, u32 count);

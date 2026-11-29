@@ -1,0 +1,192 @@
+# Notes on the base ROM
+
+The base ROM is Kaze Emanuar's *SM64 Multiplayer Splitscreen* `.bps` applied to Super Mario 64 (USA)
+(SHA-1 `9bef1128717f958171a4afac3ed78ee2bb4e86ce`). The `.bps` records source CRC32 `0x3CE60709` and
+target CRC32 `0x2DA17419`; `tools/patch_rom.py` refuses any other base ROM.
+
+The hack is a full rebuild, not a patch of vanilla code: its main segment loads at `0x80151000`
+instead of `0x80246000`, so vanilla addresses don't apply. Everything below was found by matching
+code patterns against the SM64 decomp (n64decomp/sm64) and reading the hack's disassembly with radare2.
+
+## Addresses
+
+| What | Address | How it was found |
+|---|---|---|
+| `adjust_analog_stick` | `0x8015356C` | the only `slti -7` (stick deadzone) pair in the main segment |
+| pad → player conversion | `0x80153758` | the only caller of `adjust_analog_stick`; loops over the player count |
+| game loop, with the controller read inlined | `0x80153BD0`–`0x80153C94` | calls the conversion after `osRecvMesg` + `osContGetReadData` |
+| hook site: `jal osContGetReadData` | `0x80153C64` (ROM `0x3C64`) | the only call to `osContGetReadData`; delay slot passes `&gControllerPads` |
+| `osContGetReadData` | `0x8020BA54` | same instructions as vanilla's libultra copy apart from relocated addresses |
+| `osRecvMesg` | `0x8020A730` | called with `OS_MESG_BLOCK` right before the read |
+| `init_controllers` | `0x801538A8` | calls `osContInit(&gSIEventMesgQueue, &gControllerBits, ...)`; same port loop as vanilla |
+| `alloc_pool` | `0x801511A0` | calls `main_pool_init(0x8030B000, 0x80800000)` then `mem_pool_init(0x4000, LEFT)` |
+| `load_engine_code_segment` | `0x8017A8BC` | called right after `alloc_pool` in the boot thread, as in vanilla |
+| `dma_read(dest, romStart, romEnd)` | `0x8017A558` | 4 KiB `osPiStartDma` + `osRecvMesg` loop, as in vanilla |
+| `osInvalICache` | `0x8020C540` | `cache 0x10` loop with a 16 KiB size check |
+| `gControllers` | `0x80223190` | stride `0x1C`, `controllerData` at `+0x18` |
+| `gControllerPads` | `0x802231F8` | stride 6 |
+| `gControllerBits` | `0x80223280` | written by `osContInit` |
+| player count | `0x802155C4` | byte, initialized to 2, no direct stores |
+| `level_script_execute` | `0x80289CAC` (engine) | called by the game loop; ends with `init_rcp`, `render_game`, `end_master_display_list`, `alloc_display_list(0)` as in vanilla |
+| `render_game` | `0x8017C874` | called from `level_script_execute` at `0x80289E08` |
+| `end_master_display_list` | `0x80152774` | `draw_screen_borders`, then `draw_profiler` if `gShowProfiler`, then full sync and `0xB8` (Fast3D end of display list) |
+| `display_and_vsync` | `0x80152A78` | called by the game loop; ends with the two mod-3 framebuffer counters and `gGlobalTimer++` |
+| `area_update_objects` | `0x8017C6A0` | `gAreaUpdateCounter++` then `update_objects(0)` (`0x8019E3EC`) |
+| `gAreaUpdateCounter` | `0x80215F18` | u16; also stored into each object's `animTimer` while drawing |
+| `gGlobalTimer` | `0x802154D4` | u32 |
+| `gCurrentArea` | `0x80215DCC` | `render_game` returns early when it's null |
+| `gMarioStates` | `0x80223390` | stride `0xE8` (vanilla is `0xC4`); action at `+0xC` |
+| `gSplitscreenView` (our name) | `0x80215934` | which half `render_game` draws next; see "Split screen" below |
+| `draw_profiler` | `0x8017FE78` | stubbed to `jr ra`: the vanilla profiler is gone |
+
+## Split screen
+
+Kaze's `render_game` draws one half of the screen per game-loop pass, chosen by the byte at
+`0x80215934`, and flips the byte afterwards:
+
+- 0: player 1's camera (`gCurrentArea + 0x40`) into the top half.
+- 1: player 2's camera (`gCurrentArea + 0x3C`) into the bottom half.
+- The byte at `0x80215E00` picks a left/right split instead of top/bottom.
+- `0x8017CA80` draws full-screen; it's taken for some player 1 actions (`0x1918`, `0x1319`, `0x131A`)
+  and when `0x80215DFC == 1`.
+
+The same byte also decides whether the game loop converts controller input (`0x80153C6C`), which
+framebuffer is drawn into (`0x80152840`), whether `display_and_vsync` swaps buffers (`0x80152B5C`),
+camera and HUD state in the level update (`0x80156318`, `0x801565F0`, `0x8015685C`), and per-object
+setup in `level_script_execute` (`0x80289D48`). The microcode is vanilla's Fast3D
+(`RSP SW Version: 2.0D, 04-01-96`).
+
+## Game loop timing (measured in Ares with the perf trace)
+
+- In gameplay the game loop runs once per video frame (about 16.7 ms), alternating view 0 and view 1.
+- Game logic does not run every pass. `update_level` (`0x801569FC`, vanilla's play-mode switch) calls
+  `play_mode_normal` (`0x801563B0`), which adds `osGetTime()` (`0x8020CFA0`) minus the last time
+  (u64 at `0x80215920`) to an accumulator (u64 at `0x80215928`) and runs a logic tick for each
+  `0x17D878` counts (1/30 s at the 46.875 MHz count rate). The other play modes reset both.
+- So logic ticks at 30 Hz on every other pass, catching up with two ticks in a row after slow passes,
+  which also moves the ticks from view-0 passes to view-1 passes or back.
+- The game loop converts controller input only on view-0 passes, so a tick on a view-1 pass sees input
+  sampled one pass earlier. Which input a tick sees therefore depends on timing.
+- Castle intro cutscene, per pass: about 4 ms of logic on passes with a tick, 4.5-6 ms to draw one
+  half, the rest waiting for vsync.
+- Cameras follow the views, not the ticks: after the tick loop, `play_mode_normal` (`0x801565F0`-
+  `0x8015662C`) points `sMarioCamState` (`0x80215F64`) at that view's player camera state
+  (`0x80224880` + 0x24 per player) and calls `update_camera` (`0x80187B48`) on that view's camera
+  (`gCurrentArea + 0x40` for player 1, `+ 0x3C` for player 2). Each camera therefore updates once per
+  pass of its view, 30 times a second in split-screen gameplay. Other play modes do the same at
+  `0x8015635C`/`0x80156398` and `0x801568B0`/`0x801568F4`.
+- `display_and_vsync` waits for the previous frame's graphics task (`0x80223228`), submits, waits for an
+  extra video frame unless `0x8021593C` is set (split screen) or a full-screen case applies, swaps
+  framebuffers (`osViSwapBuffer`, `0x8020B930`), then waits for a video frame on the game vblank queue
+  (`0x80223210`). `gNumVblanks` is at `0x802154B0`.
+
+## Fixed ticks (src/tick.c)
+
+The default build replaces the real-time scheduling with one logic tick per game-loop pass, so the
+game's logic depends only on its inputs (`FIXED_TICKS=0` keeps Kaze's):
+
+- `play_mode_normal`'s `osGetTime` call (`0x801563B8`) returns exactly one tick past the last time with
+  the accumulator emptied.
+- The game loop converts input on every pass (the `bnez` at `0x80153C70` is removed).
+- The camera block updates both players' cameras every tick.
+- The end of each pass waits until two video frames have passed, for 30 passes a second.
+
+Other real-time inputs to logic were checked: only libultra reads the CPU count register, only the
+vblank handler touches `gNumVblanks`, and the other `osGetTime` callers in `update_level` just reset the
+accumulator.
+
+Measured with the checksums: updating the cameras in either order gives identical game state through
+3000 ticks, and a single-view build matched the fixed-tick split-screen build through 3000 ticks of
+the castle-grounds intro and early gameplay. The player 1 and player 2 single-view builds match each
+other through 3006 ticks (intro, dialogs, both players walking and punching), and a build matches
+itself across runs.
+
+Timing on the castle grounds in Ares (CPU side; Ares doesn't model RDP time reliably): Kaze's
+split screen takes 21-26 ms per pass instead of 16.7, so each half updates about 20 times a second
+(about 10 ms to build one half's display list, 4 ms of logic on passes with a tick). Single-view holds
+33.4 ms per pass with 8-13 ms to build the full view's display list, 4-6 ms of logic, and 10-15 ms
+idle.
+
+## Single view (src/view.c)
+
+- `render_game` branches to its full-screen path (`0x8017CA80`) for level 1 (`gCurrLevelNum`,
+  `0x80215DFC`), when `0x8019FFD0(0x13003048)` is true, or when `0x8022359C` is set. The single-view
+  patch makes that branch (`0x8017C8E0`) unconditional, and `src/view.c` points `gCurrentArea + 0x24`
+  at the local player's camera first.
+- The full-screen path alone still drew only the top half: `init_rcp`'s `init_z_buffer`
+  (`0x80151E24`) and `select_framebuffer` (`0x80151FAC`, scissor at `0x8015210C`) clear and clip one
+  half unless `gCurrLevelNum == 1`, `0x8021593C` is set, or `0x8022359C` is set. `0x8022359C` is only
+  read by display code (`init_z_buffer`, `select_framebuffer`, `display_and_vsync`, `render_game`),
+  and `render_game` recomputes it each frame (true for player 1 actions `0x1918`, `0x1319`, `0x131A`),
+  so single-view builds set it to 1 after every `render_game`.
+- Drawing reads camera state left by the last `update_camera`, so each console updates its own
+  player's camera last.
+- HUD: `render_hud` (`0x801D5130`, vanilla's flags in `0x80223594`) draws each player's lives
+  (`0x801D4AC4`, a loop over the player count with y = `0xDE / (i + 1) - 8i`), power meter
+  (`0x801D49B8`, a0 = player; `render_dl_power_meter` `0x801D459C` puts it at y = `y0 / (p + 1) -
+  19p`), and camera status (`0x801D4F28`, y = `120p + 0x60`). Single-view builds point the lives and
+  camera status calls at `src/hud.c`, which draws only the local player at full-screen spots (lives at
+  player 1's spot, camera status at player 2's), drop the second power-meter call, and patch the
+  meter's y to `y0` for every player. Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
+  head, `0x80220618` `*`, `0x8022061C` `%d`; `print_text` `0x801CA844`, `print_text_fmt_int`
+  `0x801CA640`, `render_hud_tex_lut` `0x801D4250`, `render_hud_small_tex_lut` `0x801D4338`.
+- Rooms: `geo_switch_area` is `0x8019E7B8`, a geo callback in the level geo layouts. During drawing it
+  finds the floor under the Mario of `gCamera`'s player (`gCamera` at `0x80225518`, player index at
+  camera `+0x70`, set by `update_camera` `0x80187B48`) and stores its room in the per-player array at
+  `0x8024A6E0`. Both rooms need computing during logic for castle-interior levels.
+
+## State checksum (src/checksum.c)
+
+Per tick: `gRandomSeed16` (`0x80296EE0`, u16; `random_u16` at `0x8028C748`), both MarioStates, and each
+active object in `gObjectPool` (`0x80225DC8`, 240 objects of `0x26C` bytes, from
+`init_free_object_list` at `0x801C1478`) except drawing-only fields. Kaze's objects are vanilla's
+`0x260` bytes plus a second `cameraToObject` at `0x260` (`play_sound` callers pass `marioObj + 0x260`).
+
+## RAM above the main segment
+
+| Range | Contents |
+|---|---|
+| `0x80151000`–`0x80222780` | main code and data |
+| `0x80222780`–`0x8024F660` | main BSS (cleared by the entry point) |
+| `0x8024F660`–`0x80251000` | end of the boot code's 1 MiB copy; libultra variables up to about `0x80250900` |
+| `0x80251000`–`0x80283800` | unreferenced; our code uses `0x80260000`–`0x80270000` |
+| `0x80283800`–`0x8029A800` | engine segment, loaded from ROM `0xD2780`–`0xE2C10` |
+| `0x8029A800`–`0x8030B000` | three 320×240 16-bit framebuffers |
+| `0x8030B000`–`0x80800000` | main pool; Goddard is loaded at a fixed `0x8041E000`, and ROM `0xE2C40`–`0x117FC0` is DMA'd straight to `0x80780000` |
+
+How `0x80251000`–`0x80283800` was checked: resolving every `lui`-built address in the main, engine and
+Goddard code (dropping a register's `lui` value once anything else writes it) finds nothing above
+`0x80250750`, libultra's exception save area. No instruction anywhere in the ROM is `lui 0x8026` or
+`lui 0x8027`, the only `lui 0x8028`s build `0x80283800`, and the few ROM words with values in the range
+sit inside texture or audio data. Nothing bzeroes or DMAs into it either, since those calls would show
+up as references.
+
+## Why not take memory from the pool
+
+The first build reserved 64 KiB from the start of the main pool and crashed on the title screen. The
+intro's level script loads Goddard to the fixed address `0x8041E000`, which caps the pool's left side,
+then `level_cmd_load_mario_head` asks for a fixed `0xE1000`-byte heap from the left. With 64 KiB gone that
+request fails, the game skips the head's setup without an error, and Goddard code later reads a field of
+a null object (exception 02, PC `0x804448FC`).
+
+## What the patch changes
+
+- **Load the code:** the boot thread's `jal load_engine_code_segment` (`0x80151798`) calls `src/loader.S`
+  instead, which runs that function and then copies ROM `0x7D0000`–`0x7E0000` to `0x80260000`.
+- **Where the loader lives:** `0x80153C98`–`0x80153CDC`, 18 instructions after the game loop's
+  unconditional branch back (6 nops and the epilogue of a function that never returns). Nothing branches
+  there.
+- **Hook:** the game loop's `jal osContGetReadData` (`0x80153C64`) jumps to `net_hook` at `0x80260000`.
+- **Checksum:** the CIC-6102 header CRC is recomputed. The patcher first checks its CRC code against the
+  base ROM's own header.
+
+## Gotchas
+
+- Runs of zero words in the main segment are not free space. A zero word disassembles as `nop`, and the
+  120-word run at `0x80180040` is data the game writes to.
+- Data in the main segment also disassembles as plausible code: `jal 0x80543054` and friends are
+  repeating RGBA16 pixels (`0C150C15`), not calls into high RAM.
+- `init_controllers` links player slots only to ports that had a controller at boot, so the hook pins
+  player 1 and player 2 to ports 1 and 2 itself.
+- The editor's host clang reports the `hack.h` layout asserts as failing because macOS pointers are
+  8 bytes; the MIPS o32 build is what counts.

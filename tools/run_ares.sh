@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Runs a ROM in Ares for up to SECONDS with IS-Viewer output on, saving the log and screenshots of the
+# Ares window (only that window) at the given seconds. With STOP_AT_TICK=N it stops as soon as the log
+# has the state checksum for tick N, so runs end at the same game point however fast Ares goes.
+# usage: tools/run_ares.sh ROM SECONDS OUTDIR [SCREENSHOT_SECOND...]
+set -euo pipefail
+
+rom="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+seconds=$2
+out=$3
+shift 3
+tools="$(cd "$(dirname "$0")" && pwd)"
+ares=${ARES:-/Applications/ares.app/Contents/MacOS/ares}
+
+mkdir -p "$out"
+# Test runs are deterministic, so Ares runs unthrottled: no waiting on video or audio (muted), and SD
+# rendering. Timings in the log come from the emulated CPU's counter and stay valid. Waiting on video
+# presentation is what makes a covered Ares window crawl at a few frames a second.
+"$ares" --system "Nintendo 64" --no-file-prompt \
+    --setting General/HomebrewMode=true \
+    --setting Video/Blocking=false --setting Video/Quality=SD \
+    --setting Audio/Blocking=false --setting Audio/Mute=true \
+    "$rom" > "$out/ares.log" 2>&1 &
+pid=$!
+trap 'kill $pid 2>/dev/null || true' EXIT
+
+start=$SECONDS
+done_yet() {
+    [[ -n ${STOP_AT_TICK:-} ]] && grep -q "^sum $STOP_AT_TICK " "$out/ares.log"
+}
+shoot() {
+    local wid
+    wid=$(osascript -l JavaScript "$tools/ares_window_id.js")
+    if [[ -n $wid ]]; then
+        screencapture -x -o -l "$wid" "$out/$1.png"
+    fi
+}
+for t in "$@"; do
+    while (( SECONDS - start < t )) && ! done_yet; do sleep 0.2; done
+    done_yet && break
+    shoot "shot-$t"
+done
+# SHOT_AT_TICKS="N M ..." also screenshots when the log reaches those logic ticks.
+for tick in ${SHOT_AT_TICKS:-}; do
+    while (( SECONDS - start < seconds )) && ! grep -q "^sum $tick " "$out/ares.log"; do sleep 0.1; done
+    shoot "tick-$tick"
+done
+while (( SECONDS - start < seconds )) && ! done_yet; do sleep 0.2; done

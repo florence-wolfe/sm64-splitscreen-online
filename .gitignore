@@ -1,0 +1,7 @@
+/build/
+/baserom.z64
+*.z64
+*.n64
+*.v64
+__pycache__/
+.DS_Store

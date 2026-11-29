@@ -1,0 +1,90 @@
+# Runs inside the libdragon-sdk Docker image; see README.md. Only the toolchain is used, not libdragon:
+# the hook runs inside a libultra game.
+
+# Memory layout, shared by the loader, the linker scripts and the patcher (see docs/hack-notes.md).
+BLOB_RAM   := 0x80260000
+BLOB_ROM   := 0x7D0000
+BLOB_SIZE  := 0x10000
+LOADER_RAM := 0x80153C98
+LOADER_MAX := 0x48
+
+# AUTOPLAY=1 adds scripted player 1 input (src/autoplay.c) for unattended test runs. It builds into
+# its own directory because make doesn't track flags.
+AUTOPLAY ?= 0
+# FIXED_TICKS=0 keeps Kaze's real-time logic scheduling (src/tick.c) for comparison.
+FIXED_TICKS ?= 1
+# VIEW=1 or VIEW=2 draws only that player's view, full screen (src/view.c); unset keeps Kaze's split
+# screen.
+VIEW ?=
+BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(VIEW),/view$(VIEW))
+OUT := $(BUILD_DIR)/sm64-splitscreen-online.z64
+
+CC      := mips64-elf-gcc
+LD      := mips64-elf-ld
+OBJCOPY := mips64-elf-objcopy
+NM      := mips64-elf-nm
+
+# o32 matches the game's calling convention. -G0 keeps globals out of a gp-relative area the game
+# doesn't set up for us.
+ARCH_FLAGS := -mabi=32 -march=vr4300 -mtune=vr4300 -mfix4300 -G0 -mno-abicalls -fno-pic
+# EXTRA_CFLAGS is for one-off diagnostic defines such as -DPERF_DETAIL_FROM=... (rebuild from clean).
+CFLAGS  := $(ARCH_FLAGS) -std=gnu11 -O2 -ffreestanding -fno-builtin -Wall -Wextra -Werror $(EXTRA_CFLAGS)
+ASFLAGS := $(ARCH_FLAGS) -Wa,--fatal-warnings \
+	-DBLOB_RAM=$(BLOB_RAM) -DBLOB_ROM=$(BLOB_ROM) -DBLOB_SIZE=$(BLOB_SIZE)
+LDFLAGS := -L src --no-warn-rwx-segments
+
+all: $(OUT)
+.PHONY: all clean
+
+ifeq ($(FIXED_TICKS),0)
+CFLAGS += -DREALTIME_TICKS
+PATCH_FLAGS += --realtime-ticks
+endif
+
+ifneq ($(VIEW),)
+ifeq ($(filter 1 2,$(VIEW)),)
+$(error VIEW must be 1 or 2)
+endif
+CFLAGS += -DLOCAL_PLAYER=$(shell expr $(VIEW) - 1)
+PATCH_FLAGS += --single-view
+endif
+
+ifeq ($(AUTOPLAY),1)
+CFLAGS += -DAUTOPLAY
+BLOB_SOURCES := $(wildcard src/*.c)
+else
+BLOB_SOURCES := $(filter-out src/autoplay.c,$(wildcard src/*.c))
+endif
+BLOB_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(BLOB_SOURCES))
+
+$(BUILD_DIR)/%.o: src/%.c $(wildcard src/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/loader.o: src/loader.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/blob.elf: $(BLOB_OBJS) src/blob.ld src/hack.ld
+	$(LD) $(LDFLAGS) -T src/blob.ld --defsym=BLOB_RAM=$(BLOB_RAM) --defsym=BLOB_SIZE=$(BLOB_SIZE) \
+		-o $@ $(BLOB_OBJS)
+
+# The patcher points the game's calls at blob functions by name.
+$(BUILD_DIR)/blob.syms: $(BUILD_DIR)/blob.elf
+	$(NM) $< > $@
+
+$(BUILD_DIR)/loader.elf: $(BUILD_DIR)/loader.o src/loader.ld src/hack.ld
+	$(LD) $(LDFLAGS) -T src/loader.ld --defsym=LOADER_RAM=$(LOADER_RAM) \
+		--defsym=LOADER_MAX=$(LOADER_MAX) -o $@ $<
+
+$(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(OUT): baserom.z64 $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin $(BUILD_DIR)/blob.syms tools/patch_rom.py
+	python3 tools/patch_rom.py baserom.z64 $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin \
+		$(BUILD_DIR)/blob.syms $@ \
+		--blob-ram $(BLOB_RAM) --blob-rom $(BLOB_ROM) --blob-size $(BLOB_SIZE) --loader-ram $(LOADER_RAM) \
+		$(PATCH_FLAGS)
+
+clean:
+	rm -rf $(BUILD_DIR)

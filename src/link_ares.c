@@ -27,13 +27,14 @@ struct link_mailbox {
 
 static volatile struct link_mailbox *const mailbox = (volatile struct link_mailbox *)LINK_MAILBOX;
 
-void link_init(void) {
+int link_init(void) {
     mailbox->magic = 0;
     mailbox->out_head = 0;
     mailbox->out_tail = 0;
     mailbox->in_head = 0;
     mailbox->in_tail = 0;
     mailbox->magic = LINK_MAGIC;
+    return 1;
 }
 
 int link_send(const struct net_msg *msg) {

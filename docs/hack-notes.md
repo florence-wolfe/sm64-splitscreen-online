@@ -260,6 +260,9 @@ a null object (exception 02, PC `0x804448FC`).
   a 128x16 RGBA16 texture at `0xB4A0` in the intro's segment 7 (MIO0 at ROM `0x269670`, `0xC940` bytes
   unpacked; its `G_SETTIMG` at `0xC6B8`), light letters on an opaque near-black background. The
   crash screen's "SEND THIS SCREEN TO KAZE!" (ROM `0xCDD2C`) says FLO in net builds.
+- Ares applies a `.bps` named like the ROM (`x.bps` next to `x.z64`) when it loads the ROM. The release
+  patch (vanilla to our ROM) applied to our ROM garbles it, and the boot code's checksum check then
+  hangs (Ares: "PIF boot timeout"), so the patch is named `sm64-online.bps`.
 - Ares pauses the emulation while its window is in the background (`Input/Defocus` is `Pause` by
   default), which would freeze a lockstep game while the player pastes the code; the instructions and
   launchers set it to `Allow`.

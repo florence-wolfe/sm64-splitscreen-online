@@ -41,7 +41,7 @@ as `vanilla.z64`, for its HUD font (Kaze's has a Z where the D was). ROMs are ne
 
 ## Release patch
 
-`make NET=1 LINK=sc64 patch` writes `build/net-sc64/sm64-splitscreen-online.bps`: one patch from Super
+`make NET=1 LINK=sc64 patch` writes `build/net-sc64/sm64-online.bps`: one patch from Super
 Mario 64 (USA) to the ROM, Kaze's hack included, which players apply to their own vanilla ROM with any
 BPS patcher. It copies what it can from that ROM (vanilla's font block among it) instead of carrying
 it (`tools/bps.py`, which also applies patches and checks they reproduce the ROM).

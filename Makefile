@@ -49,9 +49,10 @@ LDFLAGS := -L src --no-warn-rwx-segments
 all: $(OUT)
 .PHONY: all clean patch
 
-# The release patch (NET=1): from Super Mario 64 (USA) to this build, Kaze's hack included.
-patch: $(BUILD_DIR)/sm64-splitscreen-online.bps
-$(BUILD_DIR)/sm64-splitscreen-online.bps: $(OUT) $(VANILLA) tools/bps.py
+# The release patch (NET=1): from Super Mario 64 (USA) to this build, Kaze's hack included. Not named
+# like the ROM: emulators such as Ares apply a .bps named like the ROM to it when loading it.
+patch: $(BUILD_DIR)/sm64-online.bps
+$(BUILD_DIR)/sm64-online.bps: $(OUT) $(VANILLA) tools/bps.py
 	python3 tools/bps.py create $(VANILLA) $(OUT) $@
 
 ifeq ($(FIXED_TICKS),0)

@@ -39,15 +39,21 @@
 #define TX_BUFFER 0x1FFE1000
 #define RX_BUFFER_SIZE 0x1000
 #define RX_MAX 64 /* messages per packet from the computer */
+/* A command the cartridge hasn't finished in this long has failed. */
+#define COMMAND_TIMEOUT (CPU_COUNT_HZ / 20) /* 50 ms */
 
-/* Runs a cartridge command and returns its two results; 0 if it failed. */
+/* Runs a cartridge command and returns its two results; 0 if it failed or didn't finish. */
 static int command(u32 id, u32 arg0, u32 arg1, u32 result[2]) {
     pi_write32(SC64_DATA0, arg0);
     pi_write32(SC64_DATA1, arg1);
     pi_write32(SC64_SCR, id);
+    u32 start = cpu_count();
     u32 scr;
     do {
         scr = pi_read32(SC64_SCR);
+        if (cpu_count() - start > COMMAND_TIMEOUT) {
+            return 0;
+        }
     } while (scr & SCR_BUSY);
     if (scr & SCR_ERROR) {
         return 0;
@@ -63,19 +69,19 @@ static u32 received_count;
 static u32 received_taken;
 
 /* The cartridge's registers are locked at power-on and reset. */
-void link_init(void) {
+int link_init(void) {
     pi_write32(SC64_KEY, 0);
     pi_write32(SC64_KEY, SC64_UNLOCK_1);
     pi_write32(SC64_KEY, SC64_UNLOCK_2);
     u32 id = pi_read32(SC64_IDENTIFIER);
     if (id != SC64_ID) {
         isv_printf("net: no SummerCart64 (identifier %x)\n", id);
-        for (;;) {
-        }
+        return 0;
     }
     in_next = 0;
     received_count = 0;
     received_taken = 0;
+    return 1;
 }
 
 int link_send(const struct net_msg *msg) {

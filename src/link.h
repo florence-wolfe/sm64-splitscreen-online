@@ -30,7 +30,8 @@ struct net_msg {
 
 _Static_assert(sizeof(struct net_msg) == 16, "net_msg is four words (src/link_ares.c)");
 
-void link_init(void);
+/* Returns 0 when there's no link to use (no SummerCart64). */
+int link_init(void);
 /* Returns 0 when the outgoing queue is full. */
 int link_send(const struct net_msg *msg);
 /* Returns 0 when no message has arrived. */

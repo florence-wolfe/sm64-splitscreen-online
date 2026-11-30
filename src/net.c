@@ -137,22 +137,31 @@ static void send(const struct net_msg *msg) {
  * The hello goes again every second until something arrives: the computer may connect later, and
  * resetting a SummerCart64's USB link when it does drops what was waiting. */
 static void connect(void) {
-    link_init();
+    /* First, so the screen says something even if the link never comes up. */
+    notice_power_on("WAITING TO CONNECT");
+    if (!link_init()) {
+        notice_power_on("NO SUMMERCART64");
+        for (;;) {
+            spin();
+        }
+    }
     struct net_msg hello = { 0 };
     hello.type = NET_HELLO;
     hello.value = NET_PROTOCOL;
-    send(&hello);
     isv_printf("net: waiting to connect\n");
-    notice_power_on("WAITING TO CONNECT");
 
-    u32 said_hello = cpu_count();
+    /* The hello waits its turn without blocking: with no computer reading the link, it may not go
+     * out at all. */
+    int said_hello = 0;
+    u32 said_hello_at = 0;
     int said_waiting = 0;
     while (!have_role || !have_peer_hello || input_delay == 0) {
         spin();
         receive();
-        if (!have_role && !have_peer_hello && input_delay == 0 && cpu_count() - said_hello >= CPU_COUNT_HZ) {
-            send(&hello);
-            said_hello = cpu_count();
+        int heard = have_role || have_peer_hello || input_delay != 0;
+        if (!heard && (!said_hello || cpu_count() - said_hello_at >= CPU_COUNT_HZ) && link_send(&hello)) {
+            said_hello = 1;
+            said_hello_at = cpu_count();
         }
         if (have_role && !said_waiting) {
             said_waiting = 1;

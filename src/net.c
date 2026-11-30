@@ -3,6 +3,7 @@
 #include "cpu.h"
 #include "isviewer.h"
 #include "link.h"
+#include "notice.h"
 #include "perf.h"
 
 /* Both consoles must agree on this (checked when they connect). */
@@ -17,6 +18,8 @@ _Static_assert(2 * NET_MAX_INPUT_DELAY + 1 <= INPUT_RING, "input ring too short 
 #define SUM_RING 32
 /* While waiting on the other console, the link is polled this often. */
 #define POLL_INTERVAL (CPU_COUNT_HZ / 4000) /* 0.25 ms */
+/* A wait this long says so on screen. */
+#define NOTICE_AFTER (CPU_COUNT_HZ / 2) /* 0.5 s */
 
 struct input_slot {
     u32 pass;
@@ -91,6 +94,17 @@ static void receive(void) {
     }
 }
 
+/* One poll of the link while a pass waits for the other console, since the CPU count `since`. Once the
+ * wait has gone on for NOTICE_AFTER, the frozen frame says so (src/notice.c); `drawn` is the notice's
+ * state for this wait, 0 at first. Not at power-on, before the game has shown a frame. */
+static void wait_poll(u32 since, u32 *drawn) {
+    spin();
+    receive();
+    if (cpu_count() - since >= NOTICE_AFTER) {
+        *drawn = notice_waiting(REMOTE_PLAYER + 1, *drawn);
+    }
+}
+
 static void send(const struct net_msg *msg) {
     while (!link_send(msg)) {
         receive();
@@ -160,9 +174,9 @@ void net_pass(OSContPad local, OSContPad pads[2], u32 pass) {
     if (pass >= input_delay) {
         pads[LOCAL_PLAYER] = local_inputs[pass % INPUT_RING].pad;
         struct input_slot *remote = &remote_inputs[pass % INPUT_RING];
+        u32 drawn = 0;
         while (!(remote->valid && remote->pass == pass)) {
-            spin();
-            receive();
+            wait_poll(start, &drawn);
         }
         pads[REMOTE_PLAYER] = remote->pad;
         remote->valid = 0;

@@ -226,7 +226,13 @@ a null object (exception 02, PC `0x804448FC`).
   stop comes in among the replies to the requests in flight, which still get their own replies, so
   `tools/ares_gdb.py` sets it aside and `tools/ares_link.py` resumes the emulation if the console
   hasn't sent anything yet (the Windows launchers start Ares and `netplay.py` together). Resetting
-  the console also stops it (`S10`).
+  the console also stops it (`S10`). The server takes one client: once that client disconnects, Ares
+  refuses new connections (still refusing 20 s later), so a `netplay.py` can't be restarted
+  mid-game without restarting Ares.
+- `src/notice.c` draws the waiting notice with the CPU into the framebuffer at `VI_ORIGIN`
+  (`0xA4400004`; RGBA16, `VI_WIDTH` 320). Before the game's first frame the origin is `0x27F`, a small
+  offset from address 0: drawing there wrote over low RAM with misaligned halfword stores and crashed
+  the console, so the notice is only drawn mid-game and skips origins below `0x1000` or odd ones.
 - Ares pauses the emulation while its window is in the background (`Input/Defocus` is `Pause` by
   default), which would freeze a lockstep game while the player pastes the code; the instructions and
   launchers set it to `Allow`.

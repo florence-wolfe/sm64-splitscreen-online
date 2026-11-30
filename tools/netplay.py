@@ -11,7 +11,9 @@ over UDP, with no server in between. Python 3 standard library only, so it runs 
    fewest passes that cover the one-way ping and both console links. Both consoles start together.
 
 During play, each packet carries every message the other side hasn't acknowledged yet, so a lost
-packet is made up by the next one instead of a resend after a timeout.
+packet is made up by the next one instead of a resend after a timeout. If the other computer goes quiet
+(Wi-Fi or internet dropping out), both games freeze where they are and this keeps trying for up to 5
+minutes; the games carry on when it gets through again. Both Ares and both netplay.py have to stay open.
 
 If the routers won't let the packets through, use Tailscale (or forward the UDP port on one router)
 and pass the other computer's address as the code: --peer 100.101.102.103:46464.
@@ -51,7 +53,8 @@ MAX_PER_PACKET = 64  # 1 KiB of messages, well under a typical path MTU
 RESEND_SECONDS = 0.010
 KEEPALIVE_SECONDS = 0.25
 PING_SECONDS = 1.0
-TIMEOUT_SECONDS = 5.0
+TIMEOUT_SECONDS = 5.0  # quiet this long: the connection is lost, but keep trying
+RECONNECT_SECONDS = 300.0  # quiet this long: give up
 PUNCH_SECONDS = 60.0
 STUN_SERVERS = [("stun.l.google.com", 19302), ("stun.cloudflare.com", 3478)]
 
@@ -270,6 +273,7 @@ def main():
     last_received = last_sent = next_hello = next_ping = time.monotonic()
     next_status = last_received + 5
     announced = False
+    lost = False
     log("Connecting to the other player...")
 
     def send(packet):
@@ -309,7 +313,8 @@ def main():
             for message in fresh:
                 stream.push(message)
             since = time.monotonic() - last_sent
-            if fresh or (stream.unacked and since >= RESEND_SECONDS) or since >= KEEPALIVE_SECONDS:
+            resend = KEEPALIVE_SECONDS if lost else RESEND_SECONDS
+            if fresh or (stream.unacked and since >= resend) or since >= KEEPALIVE_SECONDS:
                 send(stream.packet())
 
         # Player 1's side picks the input delay once it has enough ping samples.
@@ -340,6 +345,9 @@ def main():
                 peer = address  # the first address that answered, of those in the code
             if address != peer:
                 continue
+            if lost:
+                lost = False
+                log(f"The other player is back after {time.monotonic() - last_received:.0f} s; the games go on.")
             last_received = time.monotonic()
             body = data[HEADER.size:]
             if kind == HELLO:
@@ -368,9 +376,14 @@ def main():
                 announced = True
                 log(f"Connected to {peer[0]}:{peer[1]} (player {2 - player}).")
 
-        if connected and time.monotonic() - last_received > TIMEOUT_SECONDS:
-            bye("Lost the connection to the other player.", 1)
-        if connected and now >= next_status and rtts and delay is not None:
+        quiet = time.monotonic() - last_received
+        if connected and quiet > RECONNECT_SECONDS:
+            bye(f"Gave up on the other player after {RECONNECT_SECONDS / 60:.0f} minutes.", 1)
+        if connected and quiet > TIMEOUT_SECONDS and not lost:
+            lost = True
+            log(f"Lost the connection to the other player. Both games are frozen; trying for up to "
+                f"{RECONNECT_SECONDS / 60:.0f} minutes...")
+        if connected and not lost and now >= next_status and rtts and delay is not None:
             recent = rtts[-5:]
             needed = max(recent) / 2 + (link_ms + peer_link_ms) / 1000 + MARGIN_SECONDS
             warning = "" if needed <= delay * PASS_SECONDS else " (more than the input delay covers: stutter)"

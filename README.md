@@ -117,6 +117,9 @@ launcher per player) in `build/sm64-splitscreen-online-windows.zip`: unzip it th
 - If the codes don't connect (some routers and mobile networks block it): install Tailscale on both
   computers and use `--peer <the other computer's Tailscale address>:46464`, or forward UDP port 46464
   on one router and give the other player that public address.
+- If the connection drops mid-game, both games freeze with "WAITING FOR PLAYER N" on screen and
+  `netplay.py` keeps trying for up to 5 minutes; the games carry on when it gets through. Closing Ares
+  or `netplay.py` on either computer ends the game (Ares accepts its debug client only once).
 - Windows Firewall asks whether to allow Python on the first run.
 - Not tried yet on the Steam Deck or Windows.
 
@@ -139,7 +142,8 @@ has every address and how it was found.
   would otherwise depend on which objects are on screen.
 - `src/net.c` is the lockstep: connecting, delaying and exchanging inputs, comparing state hashes.
   It talks to the other console through `src/link.h`; `src/link_ares.c` is the Ares mailbox at
-  `0x80270000`.
+  `0x80270000`. `src/notice.c` draws "WAITING FOR PLAYER N" over the frozen frame when a pass has
+  waited half a second.
 - `tools/netplay.py` is the computer's side: connection codes (STUN), UDP hole punching, choosing
   the input delay, and a reliable ordered stream of the consoles' messages. `tools/ares_link.py`
   reads and writes the mailbox through `tools/ares_gdb.py`, a minimal client for Ares's debug server.

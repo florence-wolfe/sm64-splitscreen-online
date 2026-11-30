@@ -6,7 +6,7 @@
  * taken): "out" is written here and emptied by the computer, "in" the other way round. Each side writes a
  * message before the head that publishes it, and reads the head before the message. The counters come
  * first so the computer reads them in one go; the layout is repeated in tools/ares_link.py. */
-#ifdef NET
+#if defined(NET) && !defined(LINK_SC64)
 #include "link.h"
 
 #define LINK_MAILBOX 0xA0270000 /* uncached 0x80270000 */

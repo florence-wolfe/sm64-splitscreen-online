@@ -22,9 +22,11 @@ REPLAY ?=
 # ROOM_FIX=0 keeps Kaze's room callback (src/room.c), to show the room test catches its divergence.
 ROOM_FIX ?= 1
 # NET=1 (with VIEW=1 or 2) plays that player's side of a lockstep game with another console over the
-# link (src/net.c, src/link_ares.c) instead of the player 2 mirror.
+# link (src/net.c) instead of the player 2 mirror. LINK=ares (src/link_ares.c) or LINK=sc64
+# (src/link_sc64.c, USB on a SummerCart64).
 NET ?= 0
-BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net)$(if $(VIEW),/view$(VIEW))
+LINK ?= ares
+BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net$(if $(filter sc64,$(LINK)),-sc64))$(if $(VIEW),/view$(VIEW))
 OUT := $(BUILD_DIR)/sm64-splitscreen-online.z64
 
 CC      := mips64-elf-gcc
@@ -69,6 +71,11 @@ ifeq ($(FIXED_TICKS),0)
 $(error NET=1 needs fixed ticks)
 endif
 CFLAGS += -DNET
+ifeq ($(LINK),sc64)
+CFLAGS += -DLINK_SC64
+else ifneq ($(LINK),ares)
+$(error LINK must be ares or sc64)
+endif
 endif
 
 ifeq ($(AUTOPLAY),1)

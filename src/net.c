@@ -114,7 +114,9 @@ static void send(const struct net_msg *msg) {
 
 /* Says hello and waits for the other console's hello and for this console's computer to say what input
  * delay to use. The other console's first inputs may arrive in between, and are kept. Both consoles
- * start their first pass from the same power-on state. */
+ * start their first pass from the same power-on state. The hello goes again every second until
+ * something arrives: the computer may connect later, and resetting a SummerCart64's USB link when it
+ * does drops what was waiting. */
 static void connect(void) {
     link_init();
     struct net_msg hello = { 0 };
@@ -124,9 +126,14 @@ static void connect(void) {
     send(&hello);
     isv_printf("net: player %u waiting for player %u\n", LOCAL_PLAYER + 1, REMOTE_PLAYER + 1);
 
+    u32 said_hello = cpu_count();
     while (!have_peer_hello || input_delay == 0) {
         spin();
         receive();
+        if (!have_peer_hello && input_delay == 0 && cpu_count() - said_hello >= CPU_COUNT_HZ) {
+            send(&hello);
+            said_hello = cpu_count();
+        }
     }
     if (peer_hello.player != REMOTE_PLAYER || peer_hello.value != NET_PROTOCOL ||
         input_delay > NET_MAX_INPUT_DELAY) {

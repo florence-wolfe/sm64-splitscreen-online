@@ -1,7 +1,7 @@
 /* The link between this console and the computer that relays its messages to the other console.
  * Messages arrive in order and none are lost; the computer side deals with the internet. In Ares the
- * link is a mailbox in RAM that tools/netplay.py reads and writes through Ares's debug server
- * (src/link_ares.c); on a SummerCart64 it will be USB. */
+ * link is a mailbox in RAM that the computer reads and writes through Ares's debug server
+ * (src/link_ares.c); on a SummerCart64 it is USB (src/link_sc64.c). */
 #pragma once
 
 #include "hack.h"

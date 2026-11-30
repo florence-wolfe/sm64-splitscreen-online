@@ -1,0 +1,11 @@
+[package]
+name = "sm64-online"
+description = "Online play for SM64 Splitscreen: rooms, the console link and lockstep netplay"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+eframe = { version = "0.35", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
+getrandom = "0.4"
+serialport = "4.10.1"
+sm64-online-proto = { path = "../proto" }

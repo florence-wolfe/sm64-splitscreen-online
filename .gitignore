@@ -5,3 +5,4 @@
 *.v64
 __pycache__/
 .DS_Store
+/netplay/target/

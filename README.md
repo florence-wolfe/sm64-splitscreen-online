@@ -17,12 +17,15 @@ Not on hardware yet. What works, in Ares:
 - **Lockstep netplay in Ares, computer to computer:** `NET=1` builds exchange inputs and per-tick
   state hashes with the other console. `tools/netplay.py` on each computer reads and writes the
   console's mailbox in RAM through Ares's debug server and talks UDP straight to the other computer,
-  picking the input delay from the ping. Tested so far with both computers on one Mac, over localhost
-  with simulated latency and packet loss.
+  picking the input delay from the ping. Played between a Mac and a Windows desktop on a home network.
+- **Rooms and an app with a window** ([netplay/](netplay/README.md), Rust): the host gets a room code,
+  the guest types it in, the host accepts. Rendezvous nodes that anyone can run introduce the two
+  apps, which then connect directly. Tested on one Mac so far; replaces `netplay.py` once packaged.
 - **Stand-in for the other console** in non-`NET` builds: player 2 replays player 1's input from 15
   passes earlier.
 
-Next: trying it between two computers, then the SummerCart64 USB link. [docs/roadmap.md](docs/roadmap.md) has the plan, including the stretch
+Next: packaging the app for Windows, the Steam Deck and the Mac, a first public node, then the
+SummerCart64 USB link. [docs/roadmap.md](docs/roadmap.md) has the plan, including the stretch
 goal of the two players being in different stages at once, and why we aren't taking sm64coopdx's
 approach.
 
@@ -57,6 +60,8 @@ library, because our code runs inside a libultra game. Other options:
   `tools/netplay.py`) passes later on both consoles, and a pass waits for the other console's input. A mismatched state hash prints
   `net: desync at tick N`. With `REPLAY=`, player 1's console replays the route as player 1 and player
   2's console replays it 15 passes late, as the mirror stand-in did.
+  `LINK=sc64` builds it for a real console on a SummerCart64 (`.../net-sc64/`), linked over USB to
+  `sm64-online --sc64`; not tried on hardware yet.
 - `FIXED_TICKS=0` keeps Kaze's real-time logic scheduling, for comparison (`.../realtime/`).
 - `EXTRA_CFLAGS=...` for one-off diagnostics (rebuild from clean): `-DPERF_DETAIL_FROM=N
   -DPERF_DETAIL_TO=M` prints one line per pass in that range, `-DCHECKSUM_DUMP_TICK=N` dumps both
@@ -142,8 +147,10 @@ has every address and how it was found.
   would otherwise depend on which objects are on screen.
 - `src/net.c` is the lockstep: connecting, delaying and exchanging inputs, comparing state hashes.
   It talks to the other console through `src/link.h`; `src/link_ares.c` is the Ares mailbox at
-  `0x80270000`. `src/notice.c` draws "WAITING FOR PLAYER N" over the frozen frame when a pass has
+  `0x80270000`; `src/link_sc64.c` (`LINK=sc64`) is USB through a SummerCart64. `src/notice.c` draws "WAITING FOR PLAYER N" over the frozen frame when a pass has
   waited half a second.
+- `netplay/` is the Rust app and rendezvous node that replace `netplay.py` (see its README);
+  `tools/room_test.sh` plays a game through a room on one computer.
 - `tools/netplay.py` is the computer's side: connection codes (STUN), UDP hole punching, choosing
   the input delay, and a reliable ordered stream of the consoles' messages. `tools/ares_link.py`
   reads and writes the mailbox through `tools/ares_gdb.py`, a minimal client for Ares's debug server.

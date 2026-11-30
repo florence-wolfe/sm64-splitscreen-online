@@ -229,6 +229,14 @@ a null object (exception 02, PC `0x804448FC`).
   the console also stops it (`S10`). The server takes one client: once that client disconnects, Ares
   refuses new connections (still refusing 20 s later), so a `netplay.py` can't be restarted
   mid-game without restarting Ares.
+- SummerCart64 USB (`src/link_sc64.c`, `netplay/app/src/sc64.rs`; from the SC64 docs and its
+  v2.20.2 sources, not tried on hardware yet): registers at PI `0x1FFF0000`, unlocked by writing
+  `0x5F554E4C` then `0x4F434B5F` to KEY (`+0x10`); a command is DATA0, DATA1, then the ID to SCR,
+  then polling SCR bit 31. USB transfers may use the cartridge's 8 KiB buffer at PI `0x1FFE0000`.
+  Data from the computer that the N64 doesn't take within 1 s is dropped, and only the computer is told
+  (`PKT G`), so the computer numbers its messages and resends from the console's acknowledgement.
+  The firmware answers commands with `CMP` where the docs say `RSP`. Resetting the serial link (DTR,
+  DSR) when the app opens it drops what was waiting, so the console repeats its hello every second.
 - `src/notice.c` draws the waiting notice with the CPU into the framebuffer at `VI_ORIGIN`
   (`0xA4400004`; RGBA16, `VI_WIDTH` 320). Before the game's first frame the origin is `0x27F`, a small
   offset from address 0: drawing there wrote over low RAM with misaligned halfword stores and crashed

@@ -1,0 +1,8 @@
+[package]
+name = "sm64-online-node"
+description = "Rendezvous node: introduces sm64-online hosts and guests by room code"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sm64-online-proto = { path = "../proto" }

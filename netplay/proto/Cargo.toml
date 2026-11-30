@@ -1,0 +1,5 @@
+[package]
+name = "sm64-online-proto"
+description = "Message formats shared by the sm64-online app and rendezvous node"
+version.workspace = true
+edition.workspace = true

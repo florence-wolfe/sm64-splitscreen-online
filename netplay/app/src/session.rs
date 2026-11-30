@@ -1,0 +1,364 @@
+//! The game between the two apps, once the node has introduced them: open a path through both
+//! routers (each sends hellos to every address the other might have until one answers), ping, pick
+//! the input delay (the host, player 1), and relay the consoles' messages as a reliable, ordered
+//! stream in which every packet carries all messages the other side hasn't acknowledged, so a lost
+//! packet is made up by the next one instead of a resend after a timeout.
+//!
+//! If the other app goes quiet (Wi-Fi or internet dropping out), both games freeze where they are and
+//! this keeps trying for up to RECONNECT; the games carry on when it gets through again.
+
+use crate::console::Msg;
+use crate::link::{Link, LinkError};
+use crate::net::Net;
+use crate::play::{Event, Ui, log};
+use sm64_online_proto::{DecodeError, MAX_PER_PACKET, Packet, Peer, Rendezvous, VERSION, decode, encode_peer, encode_rendezvous};
+use std::collections::VecDeque;
+use std::net::SocketAddrV4;
+use std::time::{Duration, Instant};
+
+pub const NET_HELLO: u8 = 1; // src/link.h
+const NET_START: u8 = 4;
+const MAX_DELAY: u32 = 8; // NET_MAX_INPUT_DELAY, src/net.h
+/// A game-loop pass: two NTSC video frames.
+const PASS: f64 = 2.0 * 1001.0 / 60000.0;
+const MARGIN: f64 = 0.003;
+const RESEND: Duration = Duration::from_millis(10);
+const KEEPALIVE: Duration = Duration::from_millis(250);
+const HELLO_EVERY: Duration = Duration::from_millis(100);
+const PING_EVERY: Duration = Duration::from_secs(1);
+/// Pings before the input delay is chosen, and how often.
+const PINGS_FOR_DELAY: usize = 25;
+const FAST_PING_EVERY: Duration = Duration::from_millis(20);
+const STATUS_EVERY: Duration = Duration::from_secs(5);
+/// Quiet this long while opening the path: give up.
+const PUNCH: Duration = Duration::from_secs(60);
+/// Quiet this long: the connection is lost, but keep trying.
+const LOST: Duration = Duration::from_secs(5);
+/// Quiet this long: give up.
+const RECONNECT: Duration = Duration::from_secs(300);
+
+/// The reliable, ordered stream of console messages.
+#[derive(Default)]
+pub struct Stream {
+    next_seq: u32,
+    unacked: VecDeque<(u32, Msg)>,
+    /// The next sequence number from the other side.
+    expected: u32,
+}
+
+impl Stream {
+    pub fn push(&mut self, message: Msg) {
+        self.unacked.push_back((self.next_seq, message));
+        self.next_seq += 1;
+    }
+
+    pub fn extend(&mut self, messages: impl IntoIterator<Item = Msg>) {
+        for m in messages {
+            self.push(m);
+        }
+    }
+
+    fn packet(&self) -> Peer {
+        let first = self.unacked.front().map_or(self.next_seq, |(seq, _)| *seq);
+        let messages = self.unacked.iter().take(MAX_PER_PACKET).map(|(_, m)| *m).collect();
+        Peer::Data { ack: self.expected, first, messages }
+    }
+
+    /// Returns the messages that are new, in order.
+    fn receive(&mut self, ack: u32, first: u32, messages: &[Msg]) -> Vec<Msg> {
+        while self.unacked.front().is_some_and(|(seq, _)| *seq < ack) {
+            self.unacked.pop_front();
+        }
+        let mut new = vec![];
+        for (i, m) in messages.iter().enumerate() {
+            if first + i as u32 == self.expected {
+                new.push(*m);
+                self.expected += 1;
+            }
+        }
+        new
+    }
+}
+
+/// The fewest passes that cover the one-way trip (half the slowest ping, both console links and a
+/// margin), and that one-way time in seconds.
+fn choose_delay(rtts: &[f64], local_link_ms: u16, peer_link_ms: u16) -> (u32, f64) {
+    let slowest = rtts.iter().copied().fold(0.0, f64::max);
+    let one_way = slowest / 2.0 + f64::from(local_link_ms + peer_link_ms) / 1000.0 + MARGIN;
+    ((one_way / PASS).ceil().clamp(1.0, f64::from(MAX_DELAY)) as u32, one_way)
+}
+
+pub struct Game {
+    pub player: u8,
+    pub link_ms: u16,
+    pub session: u64,
+    pub candidates: Vec<SocketAddrV4>,
+    /// Host only: its answer to the node, sent again if the node knocks again for this join.
+    pub answer: Option<Rendezvous>,
+    /// Player 1 only: the input delay to use instead of the one from the ping.
+    pub delay: Option<u32>,
+}
+
+/// Plays until the game ends. Ok says how it ended normally (the other player left, or this one),
+/// Err why it couldn't go on.
+pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game, ui: &mut dyn Ui) -> Result<String, String> {
+    let Game { player, link_ms, session, candidates, answer, delay: delay_override } = game;
+    let clock = Instant::now();
+    let mut peer: Option<SocketAddrV4> = None;
+    let mut peer_heard_us = false;
+    let mut peer_link_ms = 0u16;
+    let mut rtts: Vec<f64> = vec![];
+    let mut delay: Option<u32> = None;
+    let now = Instant::now();
+    let (mut last_received, mut last_sent, mut next_hello, mut next_ping) = (now, now, now, now);
+    let mut next_status = now + STATUS_EVERY;
+    let mut announced = false;
+    let mut lost = false;
+    log(ui, "Connecting to the other player...");
+
+    let bye = |net: &Net, peer: Option<SocketAddrV4>, end: Result<String, String>| {
+        if let Some(peer) = peer {
+            for _ in 0..3 {
+                net.send_now(&encode_peer(session, &Peer::Bye), peer);
+            }
+        }
+        end
+    };
+
+    loop {
+        if ui.stopped() {
+            return bye(net, peer, Ok("Left the game.".into()));
+        }
+        let now = Instant::now();
+        let connected = peer.is_some() && peer_heard_us;
+
+        // Opening the path: hellos to every address the other app might have until it answers.
+        if !connected && now >= next_hello {
+            if now - last_received > PUNCH {
+                return Err("Couldn't reach the other player (their router may block it: try Tailscale).".into());
+            }
+            let hello = encode_peer(session, &Peer::Hello { player, heard: peer.is_some(), link_ms });
+            let targets = match peer {
+                Some(peer) => vec![peer],
+                None => candidates.clone(),
+            };
+            for to in targets {
+                net.send_to(hello.clone(), to);
+            }
+            next_hello = now + HELLO_EVERY;
+        }
+
+        // The console, once the consoles may start. Its new messages (inputs) go out at once.
+        if connected {
+            let fresh = match console.exchange() {
+                Ok(fresh) => fresh,
+                Err(LinkError::Reset(e)) => {
+                    return bye(net, peer, Err(format!("{e}. The game can't go on across a reset; restart both.")));
+                }
+                Err(LinkError::Lost(e)) => return bye(net, peer, Err(format!("Lost the console ({e}).")))
+            };
+            // The console repeats its hello until it hears back; the other player had the first.
+            let fresh: Vec<Msg> = fresh.into_iter().filter(|m| m[0] != NET_HELLO).collect();
+            let has_fresh = !fresh.is_empty();
+            for m in fresh {
+                stream.push(m);
+            }
+            for line in console.console_lines() {
+                log(ui, line);
+            }
+            let since = Instant::now() - last_sent;
+            let resend = if lost { KEEPALIVE } else { RESEND };
+            if has_fresh || (!stream.unacked.is_empty() && since >= resend) || since >= KEEPALIVE {
+                net.send_to(encode_peer(session, &stream.packet()), peer.unwrap());
+                last_sent = Instant::now();
+            }
+        }
+
+        // Player 1's side picks the input delay once it has enough pings.
+        if connected && player == 0 && delay.is_none() && rtts.len() >= PINGS_FOR_DELAY {
+            let (chosen, one_way) = choose_delay(&rtts, link_ms, peer_link_ms);
+            let chosen = delay_override.unwrap_or(chosen);
+            let mut start = [0u8; 16];
+            start[0] = NET_START;
+            start[12..].copy_from_slice(&chosen.to_be_bytes());
+            console.send(start);
+            stream.push(start);
+            net.send_to(encode_peer(session, &stream.packet()), peer.unwrap());
+            last_sent = Instant::now();
+            delay = Some(chosen);
+            let (min, max) = (rtts.iter().copied().fold(f64::MAX, f64::min), rtts.iter().copied().fold(0.0, f64::max));
+            log(
+                ui,
+                format!(
+                    "Ping {:.0}-{:.0} ms; input delay {chosen} ({:.0} ms, enough for {:.0} ms one way).",
+                    min * 1000.0,
+                    max * 1000.0,
+                    f64::from(chosen) * PASS * 1000.0,
+                    one_way * 1000.0
+                ),
+            );
+        }
+        if connected && now >= next_ping {
+            let ping = Peer::Ping { sent_us: clock.elapsed().as_micros() as u64 };
+            net.send_to(encode_peer(session, &ping), peer.unwrap());
+            last_sent = Instant::now();
+            next_ping = now + if delay.is_none() { FAST_PING_EVERY } else { PING_EVERY };
+        }
+
+        let wait = if connected { Duration::from_millis(1) } else { Duration::from_millis(50) };
+        for (data, from) in net.receive(wait) {
+            let message = match decode(&data) {
+                Ok(Packet::Peer { session: s, message }) if s == session => message,
+                Ok(Packet::Rendezvous(Rendezvous::Knock { join, .. })) if join == session => {
+                    // The node didn't get our answer; the guest is still asking.
+                    if let Some(answer) = &answer {
+                        net.send_now(&encode_rendezvous(answer), from);
+                    }
+                    continue;
+                }
+                Err(DecodeError::Version(v)) if Some(from) == peer || candidates.contains(&from) => {
+                    return Err(format!("The other player's app speaks protocol version {v}, this one {VERSION}: update both."));
+                }
+                _ => continue,
+            };
+            if peer.is_none() {
+                peer = Some(from); // the first address to answer with our session
+            }
+            if Some(from) != peer {
+                continue;
+            }
+            let now = Instant::now();
+            if lost {
+                lost = false;
+                log(ui, format!("The other player is back after {:.0} s; the games go on.", (now - last_received).as_secs_f64()));
+            }
+            last_received = now;
+            match message {
+                Peer::Hello { player: other, heard, link_ms: theirs } => {
+                    peer_link_ms = theirs;
+                    if other == player {
+                        return bye(net, peer, Err(format!("Both consoles are player {}: one side needs the other player's ROM.", player + 1)));
+                    }
+                    peer_heard_us |= heard;
+                    if !heard || connected {
+                        net.send_to(encode_peer(session, &Peer::Hello { player, heard: true, link_ms }), from);
+                    }
+                }
+                Peer::Ping { sent_us } => {
+                    net.send_to(encode_peer(session, &Peer::Pong { sent_us }), from);
+                    peer_heard_us = true;
+                }
+                Peer::Pong { sent_us } => {
+                    let rtt = (clock.elapsed().as_micros() as u64).saturating_sub(sent_us) as f64 / 1e6;
+                    rtts.push(rtt);
+                    if rtts.len() > 30 {
+                        rtts.remove(0);
+                    }
+                }
+                Peer::Data { ack, first, messages } => {
+                    peer_heard_us = true;
+                    for m in stream.receive(ack, first, &messages) {
+                        if m[0] == NET_START && delay.is_none() {
+                            let d = u32::from_be_bytes(m[12..16].try_into().unwrap());
+                            delay = Some(d);
+                            log(ui, format!("Input delay {d} ({:.0} ms), from player 1.", f64::from(d) * PASS * 1000.0));
+                        }
+                        console.send(m);
+                    }
+                }
+                Peer::Bye => return Ok("The other player left.".into()),
+            }
+            if !announced && peer_heard_us {
+                announced = true;
+                log(ui, format!("Connected to {from} (player {}).", 2 - player));
+            }
+        }
+
+        let connected = peer.is_some() && peer_heard_us;
+        let quiet = Instant::now() - last_received;
+        if connected && quiet > RECONNECT {
+            return bye(net, peer, Err(format!("Gave up on the other player after {} minutes.", RECONNECT.as_secs() / 60)));
+        }
+        if connected && quiet > LOST && !lost {
+            lost = true;
+            log(ui, format!("Lost the connection to the other player. Both games are frozen; trying for up to {} minutes...", RECONNECT.as_secs() / 60));
+        }
+        if connected
+            && !lost
+            && now >= next_status
+            && let Some(d) = delay
+            && !rtts.is_empty()
+        {
+            let recent = &rtts[rtts.len().saturating_sub(5)..];
+            let (min, max) = (recent.iter().copied().fold(f64::MAX, f64::min), recent.iter().copied().fold(0.0, f64::max));
+            let needed = max / 2.0 + f64::from(link_ms + peer_link_ms) / 1000.0 + MARGIN;
+            let warning = if needed <= f64::from(d) * PASS { "" } else { " (more than the input delay covers: stutter)" };
+            ui.report(Event::Status(format!(
+                "ping {:.0}-{:.0} ms, input delay {d}, console link {:.0} ms, waiting to send {}{warning}",
+                min * 1000.0,
+                max * 1000.0,
+                console.average_round_trip().as_secs_f64() * 1000.0,
+                stream.unacked.len()
+            )));
+            next_status = now + STATUS_EVERY;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(n: u8) -> Msg {
+        [n; 16]
+    }
+
+    #[test]
+    fn stream_delivers_in_order_once() {
+        let (mut a, mut b) = (Stream::default(), Stream::default());
+        for n in 0..3 {
+            a.push(msg(n));
+        }
+        let Peer::Data { ack, first, messages } = a.packet() else { panic!() };
+        assert_eq!((ack, first, messages.len()), (0, 0, 3));
+        assert_eq!(b.receive(ack, first, &messages), vec![msg(0), msg(1), msg(2)]);
+        // The same packet again (a resend) delivers nothing new.
+        assert!(b.receive(ack, first, &messages).is_empty());
+        // b's packet acknowledges all three, so a stops resending them.
+        let Peer::Data { ack, first, messages } = b.packet() else { panic!() };
+        assert_eq!(ack, 3);
+        a.receive(ack, first, &messages);
+        assert!(a.unacked.is_empty());
+    }
+
+    #[test]
+    fn stream_survives_a_lost_packet() {
+        let (mut a, mut b) = (Stream::default(), Stream::default());
+        a.push(msg(0));
+        let _lost = a.packet();
+        a.push(msg(1));
+        // The next packet still carries message 0, unacknowledged.
+        let Peer::Data { ack, first, messages } = a.packet() else { panic!() };
+        assert_eq!(b.receive(ack, first, &messages), vec![msg(0), msg(1)]);
+    }
+
+    #[test]
+    fn stream_ignores_messages_after_a_gap() {
+        let mut b = Stream::default();
+        // Messages 2 and 3 without 0 and 1 (a packet from before b's acknowledgements caught up
+        // can't do this, but the stream must not skip ahead).
+        assert!(b.receive(0, 2, &[msg(2), msg(3)]).is_empty());
+        assert_eq!(b.receive(0, 0, &[msg(0)]), vec![msg(0)]);
+    }
+
+    #[test]
+    fn delay_covers_the_one_way_trip() {
+        // 20 ms ping, 1 ms links: 10 + 2 + 3 = 15 ms, one pass.
+        assert_eq!(choose_delay(&[0.010, 0.020], 1, 1).0, 1);
+        // 80 ms ping: 40 + 2 + 3 = 45 ms, two passes (33.4 ms each).
+        assert_eq!(choose_delay(&[0.080], 1, 1).0, 2);
+        // Never below 1 or above MAX_DELAY.
+        assert_eq!(choose_delay(&[0.0], 0, 0).0, 1);
+        assert_eq!(choose_delay(&[5.0], 0, 0).0, MAX_DELAY);
+    }
+}

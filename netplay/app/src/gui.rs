@@ -43,8 +43,7 @@ struct Settings {
     name: String,
     /// The program, or "flatpak run ID".
     ares: String,
-    rom1: String,
-    rom2: String,
+    rom: String,
     /// One address[:port] per line.
     nodes: String,
     port: String,
@@ -56,8 +55,7 @@ impl Settings {
         Settings {
             name: get("name", crate::default_name()),
             ares: get("ares", default_ares()),
-            rom1: get("rom1", beside_app("roms/player1.z64")),
-            rom2: get("rom2", beside_app("roms/player2.z64")),
+            rom: get("rom", beside_app("sm64-splitscreen-online.z64")),
             nodes: get("nodes", String::new()),
             port: get("port", DEFAULT_APP_PORT.to_string()),
         }
@@ -67,8 +65,7 @@ impl Settings {
         for (key, value) in [
             ("name", &self.name),
             ("ares", &self.ares),
-            ("rom1", &self.rom1),
-            ("rom2", &self.rom2),
+            ("rom", &self.rom),
             ("nodes", &self.nodes),
             ("port", &self.port),
         ] {
@@ -221,7 +218,7 @@ impl App {
             game.stop.store(true, Ordering::Relaxed);
         }
         self.close_ares();
-        let rom = if host { self.settings.rom1.clone() } else { self.settings.rom2.clone() };
+        let rom = self.settings.rom.clone();
         if let Err(e) = self.start_ares(&rom) {
             self.problem = Some(e);
             return;
@@ -382,7 +379,7 @@ impl App {
         ui.collapsing("Settings", |ui| {
             egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
                 let s = &mut self.settings;
-                for (label, value) in [("Ares", &mut s.ares), ("Player 1 ROM", &mut s.rom1), ("Player 2 ROM", &mut s.rom2), ("UDP port", &mut s.port)] {
+                for (label, value) in [("Ares", &mut s.ares), ("ROM", &mut s.rom), ("UDP port", &mut s.port)] {
                     ui.label(label);
                     ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
                     ui.end_row();

@@ -220,14 +220,14 @@ a null object (exception 02, PC `0x804448FC`).
   client connects; `c` resumes it with no reply, and memory reads and writes (`m`, `M`) are answered
   while it runs. A request waits for a point in Ares's emulation loop: from about 1 ms to over 20 ms
   while the game is busy, but several requests sent together are answered together, so
-  `tools/ares_link.py` sends one batch per round. Large reads (1 KiB) slow the emulation
+  the app (`netplay/app/src/console.rs`) sends one batch per round. Large reads (1 KiB) slow the emulation
   noticeably, so it reads only the counters and the next few messages. A client attached before
   the emulated console powers on gets a stop (`S10`) at power-on and the emulation stays halted. The
   stop comes in among the replies to the requests in flight, which still get their own replies, so
-  `tools/ares_gdb.py` sets it aside and `tools/ares_link.py` resumes the emulation if the console
-  hasn't sent anything yet (the Windows launchers start Ares and `netplay.py` together). Resetting
+  the app's GDB client sets it aside and resumes the emulation if the console hasn't sent anything
+  yet (the app's window starts Ares and connects at once). Resetting
   the console also stops it (`S10`). The server takes one client: once that client disconnects, Ares
-  refuses new connections (still refusing 20 s later), so a `netplay.py` can't be restarted
+  refuses new connections (still refusing 20 s later), so the app can't be restarted
   mid-game without restarting Ares.
 - SummerCart64 USB (`src/link_sc64.c`, `netplay/app/src/sc64.rs`; from the SC64 docs and its
   v2.20.2 sources, not tried on hardware yet): registers at PI `0x1FFF0000`, unlocked by writing
@@ -237,10 +237,29 @@ a null object (exception 02, PC `0x804448FC`).
   (`PKT G`), so the computer numbers its messages and resends from the console's acknowledgement.
   The firmware answers commands with `CMP` where the docs say `RSP`. Resetting the serial link (DTR,
   DSR) when the app opens it drops what was waiting, so the console repeats its hello every second.
-- `src/notice.c` draws the waiting notice with the CPU into the framebuffer at `VI_ORIGIN`
-  (`0xA4400004`; RGBA16, `VI_WIDTH` 320). Before the game's first frame the origin is `0x27F`, a small
-  offset from address 0: drawing there wrote over low RAM with misaligned halfword stores and crashed
-  the console, so the notice is only drawn mid-game and skips origins below `0x1000` or odd ones.
+- `src/notice.c` draws notices with the CPU into framebuffers (RGBA16, `VI_WIDTH` 320). A frozen
+  frame is the one at `VI_ORIGIN` (`0xA4400004`); before the game's first frame the origin is `0x27F`, a
+  small offset from address 0, and drawing there (misaligned halfword stores over low RAM) crashed the
+  console, so origins below `0x1000` or odd ones are skipped. At power-on the notice goes into the
+  game's framebuffer 0 (`gPhysicalFrameBuffers`, `0x80223250`: `0x29A800`, `0x2C0000`, `0x2E5800`, set
+  by then), shown with `osViSwapBuffer` (`0x8020B930`). The game blanks the video at boot (`osViBlack`,
+  `0x8020B270`, called once with 1, right after `osViSetMode`, as vanilla's thread 3 does), so the
+  notice turns it back on. On running frames, display_and_vsync's two `osViSwapBuffer` calls
+  (`0x80152B88`, `0x80152BB8`, each passing `gPhysicalFrameBuffers[sRenderedFramebuffer]`, the index
+  a u16 at `0x802154D8`) go to `notice_swap`, which draws into the finished frame first.
+- The HUD font (`print_text`'s glyphs): a table of 36 segmented addresses at `0x02007900` (0-9, then
+  A-Z), each a 16x16 RGBA16 texture. Segment 2 is loaded by power-on (segment table `0x80223720`; from
+  MIO0 at ROM `0x117FC0`, the only copy of the font in the ROM). J, Q, V and X are empty, as in vanilla,
+  and the D slot (`0x02001A00`, vanilla's D) holds a Z, so the font has no D; every other glyph is
+  vanilla's, pixel for pixel. Vanilla's segment 2 is MIO0 at vanilla ROM `0x108A40`-`0x114750` (its
+  table at `0x02007700`); net builds copy that block to ROM `0x7E0000`, and `src/notice.c` unpacks it
+  as far as the D (output `0x1A00`).
+- Title screens: Kaze's credit is the string "By Kade Emanuar" (the D prints as his Z) at RAM
+  `0x8021E278` and `0x8021F2D0` (ROM `0xCE278`, `0xCF2D0`; the second before "NO PLAYER 1
+  CONTROLLER"), drawn in the HUD font; net builds blank both. The logo's "Splitscreen Multiplayer" is
+  a 128x16 RGBA16 texture at `0xB4A0` in the intro's segment 7 (MIO0 at ROM `0x269670`, `0xC940` bytes
+  unpacked; its `G_SETTIMG` at `0xC6B8`), light letters on an opaque near-black background. The
+  crash screen's "SEND THIS SCREEN TO KAZE!" (ROM `0xCDD2C`) says FLO in net builds.
 - Ares pauses the emulation while its window is in the background (`Input/Defocus` is `Pause` by
   default), which would freeze a lockstep game while the player pastes the code; the instructions and
   launchers set it to `Allow`.

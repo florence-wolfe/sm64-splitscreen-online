@@ -11,11 +11,15 @@ enum net_msg_type {
     NET_INPUT = 2,
     NET_SUM = 3,
     NET_START = 4, /* from this console's computer, before play: value is the input delay */
+    NET_ROLE = 5,  /* from this console's computer, before play: player is this console's player, and
+                    * the 6 bytes from NET_ROLE_NAME the other player's name (upper case, 0-padded) */
 };
+
+#define NET_ROLE_NAME 2
 
 struct net_msg {
     u8 type;
-    u8 player;  /* HELLO: the sender's player index */
+    u8 player;  /* ROLE: this console's player index */
     u16 button; /* INPUT */
     s8 stick_x; /* INPUT */
     s8 stick_y; /* INPUT */

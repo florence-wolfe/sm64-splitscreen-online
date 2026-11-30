@@ -8,6 +8,7 @@
 #include "render_state.h"
 #include "replay.h"
 #include "tick.h"
+#include "title.h"
 #include "view.h"
 
 /* Milestone 1 test: player 2 replays player 1's input from this many game-loop passes ago. */
@@ -24,8 +25,8 @@ static u32 pass;
  * console MIRROR_DELAY_FRAMES late as well: then both players get the input they got on each pass when
  * the route was recorded with the mirror, and a net game reproduces the recording. */
 static void replay_route(OSContPad *pad) {
+    u32 delay = net_connect(); /* first: it learns which player this console is */
     u32 shift = LOCAL_PLAYER == 0 ? 0 : MIRROR_DELAY_FRAMES;
-    u32 delay = net_connect();
     OSContPad none = { 0 };
     *pad = none;
     if (pass + delay >= shift) {
@@ -77,6 +78,9 @@ void *hook_level_script_execute(void *cmd) {
 /* Called from inside level_script_execute, after the logic. */
 void hook_render_game(void) {
     u32 start = cpu_count();
+#ifdef NET
+    title_subtitle();
+#endif
     view_before_render();
 #ifdef RENDER_WRITE_CHECK
     void render_check_before(void);

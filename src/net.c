@@ -5,9 +5,10 @@
 #include "link.h"
 #include "notice.h"
 #include "perf.h"
+#include "view.h"
 
 /* Both consoles must agree on this (checked when they connect). */
-#define NET_PROTOCOL 2
+#define NET_PROTOCOL 3
 #define REMOTE_PLAYER (1 - LOCAL_PLAYER)
 
 /* Inputs are kept by pass in rings this long. The other console can be up to the input delay ahead,
@@ -20,6 +21,9 @@ _Static_assert(2 * NET_MAX_INPUT_DELAY + 1 <= INPUT_RING, "input ring too short 
 #define POLL_INTERVAL (CPU_COUNT_HZ / 4000) /* 0.25 ms */
 /* A wait this long says so on screen. */
 #define NOTICE_AFTER (CPU_COUNT_HZ / 2) /* 0.5 s */
+/* "CONNECTED TO <name>" stays this many passes. */
+#define CONNECTED_PASSES 90 /* 3 s */
+#define NAME_LENGTH 6
 
 struct input_slot {
     u32 pass;
@@ -44,6 +48,10 @@ static int desynced;
 static u32 input_delay;
 static struct net_msg peer_hello;
 static int have_peer_hello;
+/* Which player this console plays, from its computer (NET_ROLE), before anything is drawn. */
+u32 net_local_player;
+static int have_role;
+static char connected_text[] = "CONNECTED TO ......";
 
 static void spin(void) {
     u32 start = cpu_count();
@@ -88,6 +96,17 @@ static void receive(void) {
             have_peer_hello = 1;
         } else if (msg.type == NET_START) {
             input_delay = msg.value;
+        } else if (msg.type == NET_ROLE) {
+            net_local_player = msg.player;
+            have_role = 1;
+            const u8 *name = (const u8 *)&msg + NET_ROLE_NAME;
+            char *to = connected_text + sizeof("CONNECTED TO ") - 1;
+            u32 length = 0;
+            while (length < NAME_LENGTH && name[length] != 0) {
+                to[length] = name[length];
+                length++;
+            }
+            to[length] = 0;
         } else {
             isv_printf("net: unexpected message type %u\n", msg.type);
         }
@@ -112,39 +131,46 @@ static void send(const struct net_msg *msg) {
     }
 }
 
-/* Says hello and waits for the other console's hello and for this console's computer to say what input
- * delay to use. The other console's first inputs may arrive in between, and are kept. Both consoles
- * start their first pass from the same power-on state. The hello goes again every second until
- * something arrives: the computer may connect later, and resetting a SummerCart64's USB link when it
- * does drops what was waiting. */
+/* Says hello and waits for this console's computer to say which player it plays (NET_ROLE), for the
+ * other console's hello, and for the input delay (NET_START). The other console's first inputs may
+ * arrive in between, and are kept. Both consoles start their first pass from the same power-on state.
+ * The hello goes again every second until something arrives: the computer may connect later, and
+ * resetting a SummerCart64's USB link when it does drops what was waiting. */
 static void connect(void) {
     link_init();
     struct net_msg hello = { 0 };
     hello.type = NET_HELLO;
-    hello.player = LOCAL_PLAYER;
     hello.value = NET_PROTOCOL;
     send(&hello);
-    isv_printf("net: player %u waiting for player %u\n", LOCAL_PLAYER + 1, REMOTE_PLAYER + 1);
+    isv_printf("net: waiting to connect\n");
+    notice_power_on("WAITING TO CONNECT");
 
     u32 said_hello = cpu_count();
-    while (!have_peer_hello || input_delay == 0) {
+    int said_waiting = 0;
+    while (!have_role || !have_peer_hello || input_delay == 0) {
         spin();
         receive();
-        if (!have_peer_hello && input_delay == 0 && cpu_count() - said_hello >= CPU_COUNT_HZ) {
+        if (!have_role && !have_peer_hello && input_delay == 0 && cpu_count() - said_hello >= CPU_COUNT_HZ) {
             send(&hello);
             said_hello = cpu_count();
         }
+        if (have_role && !said_waiting) {
+            said_waiting = 1;
+            char text[] = "WAITING FOR PLAYER 0";
+            text[sizeof(text) - 2] = '0' + REMOTE_PLAYER + 1;
+            notice_power_on(text);
+        }
     }
-    if (peer_hello.player != REMOTE_PLAYER || peer_hello.value != NET_PROTOCOL ||
-        input_delay > NET_MAX_INPUT_DELAY) {
-        isv_printf("net: can't play: the other console is player %u with protocol %u, this one player %u "
-                   "with protocol %u, input delay %u\n",
-                   peer_hello.player + 1, peer_hello.value, LOCAL_PLAYER + 1, NET_PROTOCOL, input_delay);
+    if (net_local_player > 1 || peer_hello.value != NET_PROTOCOL || input_delay > NET_MAX_INPUT_DELAY) {
+        isv_printf("net: can't play: player %u, protocol %u here and %u on the other console, input delay %u\n",
+                   net_local_player + 1, NET_PROTOCOL, peer_hello.value, input_delay);
         for (;;) {
             spin();
         }
     }
-    isv_printf("net: player %u connected, input delay %u\n", REMOTE_PLAYER + 1, input_delay);
+    isv_printf("net: player %u, %s (player %u), input delay %u\n", LOCAL_PLAYER + 1, connected_text,
+               REMOTE_PLAYER + 1, input_delay);
+    notice_show(connected_text, CONNECTED_PASSES);
 }
 
 u32 net_connect(void) {
@@ -184,6 +210,9 @@ void net_pass(OSContPad local, OSContPad pads[2], u32 pass) {
         u32 drawn = 0;
         while (!(remote->valid && remote->pass == pass)) {
             wait_poll(start, &drawn);
+        }
+        if (drawn != 0) {
+            notice_show(connected_text, CONNECTED_PASSES); /* the wait was long enough to show */
         }
         pads[REMOTE_PLAYER] = remote->pad;
         remote->valid = 0;

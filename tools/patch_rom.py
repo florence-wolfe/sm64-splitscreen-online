@@ -11,6 +11,16 @@ import zlib
 
 BASEROM_CRC32 = 0x2DA17419  # target CRC32 recorded in Kaze's .bps
 ROM_SIZE = 0x800000
+VANILLA_CRC32 = 0x3CE60709  # Super Mario 64 (USA): source CRC32 recorded in Kaze's .bps
+# Vanilla's segment 2 (HUD font among it), MIO0-compressed. Kaze's has a Z where vanilla's D was, so net
+# builds carry this copy and src/notice.c unpacks vanilla's D from it. The release patch, made from the
+# vanilla ROM, copies it from the player's own ROM.
+VANILLA_SEGMENT_2 = (0x108A40, 0x114750)
+# Kaze's credit on the title screens ("Kade": his HUD font has a Z where the D was), blanked in net builds.
+CREDIT = b"By Kade Emanuar\0"
+CREDITS = (0xCE278, 0xCF2D0)
+# The crash screen's request, under the register dump.
+CRASH_REQUEST = (0xCDD2C, b"SEND THIS SCREEN TO KAZE!\0", b"SEND THIS SCREEN TO FLO!\0")
 
 # (start vram, end vram, rom offset of start). The boot code copies the main segment from ROM 0x1000
 # to the hack's entry point; load_engine_code_segment copies the engine segment at boot.
@@ -62,6 +72,13 @@ SINGLE_VIEW_CALL_HOOKS = (
     (0x801D51C0, 0x801D4AC4, "hud_lives"),          # render_hud_mario_lives
     (0x801D5210, 0x801D49B8, "hud_power_meter"),    # render_hud_power_meter(0)
     (0x801D5220, 0x801D4F28, "hud_camera_status"),  # render_hud_camera_status
+)
+
+# Net builds (src/notice.c): display_and_vsync's two osViSwapBuffer calls, so notices can be drawn into
+# each finished frame before it's shown.
+NET_CALL_HOOKS = (
+    (0x80152B88, 0x8020B930, "notice_swap"),
+    (0x80152BB8, 0x8020B930, "notice_swap"),
 )
 
 # Fixed ticks (src/tick.c): one logic tick per game-loop pass instead of Kaze's real-time accumulator.
@@ -198,6 +215,9 @@ def main():
                         help="keep Kaze's real-time logic scheduling")
     parser.add_argument("--single-view", action="store_true",
                         help="draw one player's view full screen instead of the split screen")
+    parser.add_argument("--net", action="store_true", help="NET=1 build: draw notices into frames")
+    parser.add_argument("--vanilla", help="net builds: the vanilla ROM, for its HUD font")
+    parser.add_argument("--vanilla-font-rom", type=lambda s: int(s, 0), help="where its font goes in ROM")
     parser.add_argument("--no-room-fix", action="store_true",
                         help="keep Kaze's room callback (for showing that the room test catches it)")
     args = parser.parse_args()
@@ -236,6 +256,8 @@ def main():
     if args.single_view:
         call_hooks += SINGLE_VIEW_CALL_HOOKS
         word_patches += SINGLE_VIEW_WORD_PATCHES
+    if args.net:
+        call_hooks += NET_CALL_HOOKS
 
     def blob_function(name):
         if name not in symbols:
@@ -256,6 +278,15 @@ def main():
                 f"geo layout pointer to {name}")
     replace(rom, rom_offset(LOADER_CAVE), LOADER_CAVE_ORIGINAL, loader, "loader")
     replace(rom, args.blob_rom, b"\xff" * args.blob_size, blob, "blob")
+    if args.net:
+        vanilla = open(args.vanilla, "rb").read()
+        if zlib.crc32(vanilla) != VANILLA_CRC32:
+            sys.exit(f"{args.vanilla} is not Super Mario 64 (USA) (CRC32 {zlib.crc32(vanilla):#010x})")
+        start, end = VANILLA_SEGMENT_2
+        replace(rom, args.vanilla_font_rom, b"\xff" * (end - start), vanilla[start:end], "vanilla segment 2")
+        for at in CREDITS:
+            replace(rom, at, CREDIT, b"", "title credit")
+        replace(rom, *CRASH_REQUEST, "crash screen request")
 
     rom[0x10:0x18] = struct.pack(">II", *cic_6102_crc(rom))
     open(args.out, "wb").write(rom)

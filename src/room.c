@@ -8,6 +8,7 @@
  * players' rooms every time (by running Kaze's function once per player) and then picks the geometry
  * for the view being drawn. The room state is then the same whichever view a console draws. */
 #include "hack.h"
+#include "view.h"
 
 #define GEO_CONTEXT_RENDER 1
 #define SWITCH_SELECTED_CASE 0x1E /* s16 in GraphNodeSwitchCase */

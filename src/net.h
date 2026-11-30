@@ -1,4 +1,4 @@
-/* Lockstep netplay (NET=1 builds, with VIEW=1 or VIEW=2): both consoles run the same game from the
+/* Lockstep netplay (NET=1 builds, playing either player): both consoles run the same game from the
  * same inputs. Each pass, this console's controller input goes to the other console, and both use it
  * the input delay later; a pass waits until the other console's input for it has arrived. The
  * computers pick the input delay from the ping when they connect. Each logic tick's state hash is

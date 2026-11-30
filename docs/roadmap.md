@@ -5,10 +5,10 @@
 1. **Netplay in Ares between two computers** (macOS, Steam Deck, Windows):
    - Done: lockstep (`src/net.c`, `NET=1`). The consoles connect at power-on, swap inputs every pass,
      and swap per-tick state hashes so a desync is caught on the tick it happens.
-   - Done: `tools/netplay.py` on each computer. Connection codes from STUN, UDP hole punching, the
+   - Done: a Python relay on each computer (since replaced by the app). Connection codes from STUN, UDP hole punching, the
      input delay picked from the ping, and every packet carrying all unacknowledged messages so a lost
      packet costs no resend wait. Tested on one Mac over localhost with simulated latency and loss.
-   - Done: Mac to Windows on a home network (`netplay.py`, input delay 1, no desync). Connection drops
+   - Done: Mac to Windows on a home network (the Python relay, input delay 1, no desync). Connection drops
      freeze both games with "WAITING FOR PLAYER N" on screen until the link is back (up to 5 minutes).
    - Done: the `netplay/` Rust app (window and command line) and rendezvous node: room codes, the host
      accepts or declines, nodes anyone can run, apps using several nodes at once.
@@ -27,7 +27,7 @@
    RDP settings and microcode.
 
 Lockstep adds input delay: roughly one 33 ms pass per 33 ms of one-way latency (including both
-console links), plus a margin for jitter; `netplay.py` picks the smallest that covers the ping. Fine
+console links), plus a margin for jitter; the app picks the smallest that covers the ping. Fine
 within a region, noticeable across continents. Rollback netcode would hide it by re-running several
 ticks of logic in one frame; that probably doesn't fit in the 10-15 ms of idle time
 per pass measured in Ares, but measure it before ruling it out.

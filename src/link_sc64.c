@@ -9,15 +9,12 @@
  * message expected, then one message. From that number the computer resends what was dropped, and
  * here messages already had are skipped.
  *
- * The PI is shared with the game's DMAs (audio streams from ROM). Each access waits, with interrupts
- * off so no thread can start a DMA in between, for the PI to be idle, as src/isviewer.c does. */
+ * The PI is shared with the game's DMAs, so every access goes through src/pi.h. */
 #if defined(NET) && defined(LINK_SC64)
 #include "link.h"
-#include "cpu.h"
 #include "isviewer.h"
+#include "pi.h"
 
-#define PI_STATUS (*(volatile u32 *)0xA4600010)
-#define PI_STATUS_BUSY 3 /* DMA busy | IO busy */
 #define UNCACHED(pi) (0xA0000000 | (pi))
 
 #define SC64_SCR UNCACHED(0x1FFF0000)
@@ -43,39 +40,20 @@
 #define RX_BUFFER_SIZE 0x1000
 #define RX_MAX 64 /* messages per packet from the computer */
 
-static u32 io_read(u32 address) {
-    u32 sr = cpu_disable_interrupts();
-    while (PI_STATUS & PI_STATUS_BUSY) {
-    }
-    u32 value = *(volatile u32 *)address;
-    cpu_restore_interrupts(sr);
-    return value;
-}
-
-static void io_write(u32 address, u32 value) {
-    u32 sr = cpu_disable_interrupts();
-    while (PI_STATUS & PI_STATUS_BUSY) {
-    }
-    *(volatile u32 *)address = value;
-    while (PI_STATUS & PI_STATUS_BUSY) {
-    }
-    cpu_restore_interrupts(sr);
-}
-
 /* Runs a cartridge command and returns its two results; 0 if it failed. */
 static int command(u32 id, u32 arg0, u32 arg1, u32 result[2]) {
-    io_write(SC64_DATA0, arg0);
-    io_write(SC64_DATA1, arg1);
-    io_write(SC64_SCR, id);
+    pi_write32(SC64_DATA0, arg0);
+    pi_write32(SC64_DATA1, arg1);
+    pi_write32(SC64_SCR, id);
     u32 scr;
     do {
-        scr = io_read(SC64_SCR);
+        scr = pi_read32(SC64_SCR);
     } while (scr & SCR_BUSY);
     if (scr & SCR_ERROR) {
         return 0;
     }
-    result[0] = io_read(SC64_DATA0);
-    result[1] = io_read(SC64_DATA1);
+    result[0] = pi_read32(SC64_DATA0);
+    result[1] = pi_read32(SC64_DATA1);
     return 1;
 }
 
@@ -86,10 +64,10 @@ static u32 received_taken;
 
 /* The cartridge's registers are locked at power-on and reset. */
 void link_init(void) {
-    io_write(SC64_KEY, 0);
-    io_write(SC64_KEY, SC64_UNLOCK_1);
-    io_write(SC64_KEY, SC64_UNLOCK_2);
-    u32 id = io_read(SC64_IDENTIFIER);
+    pi_write32(SC64_KEY, 0);
+    pi_write32(SC64_KEY, SC64_UNLOCK_1);
+    pi_write32(SC64_KEY, SC64_UNLOCK_2);
+    u32 id = pi_read32(SC64_IDENTIFIER);
     if (id != SC64_ID) {
         isv_printf("net: no SummerCart64 (identifier %x)\n", id);
         for (;;) {
@@ -106,9 +84,9 @@ int link_send(const struct net_msg *msg) {
         return 0; /* the last packet is still going out */
     }
     const u32 *words = (const u32 *)msg;
-    io_write(UNCACHED(TX_BUFFER), in_next);
+    pi_write32(UNCACHED(TX_BUFFER), in_next);
     for (u32 i = 0; i < 4; i++) {
-        io_write(UNCACHED(TX_BUFFER) + 4 + 4 * i, words[i]);
+        pi_write32(UNCACHED(TX_BUFFER) + 4 + 4 * i, words[i]);
     }
     command(CMD_USB_WRITE, TX_BUFFER, (USB_TYPE << 24) | 20, status);
     return 1;
@@ -135,7 +113,7 @@ static void take_packet(void) {
         isv_printf("net: unexpected USB packet type %u length %u\n", type, length);
         return;
     }
-    u32 first = io_read(UNCACHED(RX_BUFFER));
+    u32 first = pi_read32(UNCACHED(RX_BUFFER));
     u32 count = (length - 4) / sizeof(struct net_msg);
     received_count = 0;
     received_taken = 0;
@@ -145,7 +123,7 @@ static void take_packet(void) {
         }
         u32 *words = (u32 *)&received[received_count++];
         for (u32 w = 0; w < 4; w++) {
-            words[w] = io_read(UNCACHED(RX_BUFFER) + 4 + 16 * i + 4 * w);
+            words[w] = pi_read32(UNCACHED(RX_BUFFER) + 4 + 16 * i + 4 * w);
         }
         in_next++;
     }

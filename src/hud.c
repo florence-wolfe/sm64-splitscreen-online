@@ -3,6 +3,7 @@
  * points those calls here, which draw only the local player, at full-screen positions: lives and power
  * meter at the top left, camera status at the bottom right. Display only: nothing here touches game
  * state. */
+#include "view.h"
 #ifdef LOCAL_PLAYER
 #include "hack.h"
 

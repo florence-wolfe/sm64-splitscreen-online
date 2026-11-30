@@ -1,11 +1,11 @@
 /* The link in Ares: a mailbox in RAM that nothing else uses (docs/hack-notes.md), which
- * tools/netplay.py (through tools/ares_link.py) reads and writes with Ares's debug server. Both sides
+ * the app (netplay/app/src/console.rs) reads and writes with Ares's debug server. Both sides
  * use the uncached address, so neither depends on the CPU's data cache being written back.
  *
  * Two rings of 16-byte messages, each with a free-running head (messages written) and tail (messages
  * taken): "out" is written here and emptied by the computer, "in" the other way round. Each side writes a
  * message before the head that publishes it, and reads the head before the message. The counters come
- * first so the computer reads them in one go; the layout is repeated in tools/ares_link.py. */
+ * first so the computer reads them in one go; the layout is repeated in netplay/app/src/console.rs. */
 #if defined(NET) && !defined(LINK_SC64)
 #include "link.h"
 

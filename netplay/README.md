@@ -29,18 +29,22 @@ every node in their list at once, so any one node that's up is enough to meet.
 
 ## Playing
 
-Run `sm64-online` with no arguments for its window. In Settings, set where Ares and the two ROMs are,
-and the nodes (one `address[:port]` per line). Then:
+Run `sm64-online` with no arguments for its window. In Settings, set where Ares and the ROM are, and
+the nodes (one `address[:port]` per line). Then:
 
-- **Host a game**: Ares starts with the player 1 ROM, and the window shows the room code to send to the
-  other player. When they join, accept or decline.
-- **Join**: type the code. Ares starts with the player 2 ROM.
+- **Host a game**: Ares starts, and the window shows the room code to send to the other player. When
+  they join, accept or decline. The host plays player 1.
+- **Join**: type the code. Ares starts; the guest plays player 2.
+
+It's the same ROM either way: the app tells the console which player it plays when they connect.
 
 If the connection drops mid-game, both games freeze and the apps keep trying for up to 5 minutes.
 Ares accepts its debug connection once per launch, so the app starts a new Ares for each game, and
 closes it when the app closes.
 
-From the command line, start the ROM in Ares yourself with
+A real console on a SummerCart64 (`--sc64` on the command line) boots the ROM from its SD card as
+usual and links to the app over USB; not tried on hardware yet. From the command line with Ares,
+start the ROM in Ares yourself with
 `--setting DebugServer/Enabled=true --setting DebugServer/Port=9123 --setting Input/Defocus=Allow`, then:
 
 ```sh

@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# Plays a lockstep game through a room, as two players would: a rendezvous node, two NET=1 builds
-# (VIEW=1 and VIEW=2) in two Ares instances stacked on the second display, the host's sm64-online
-# (accepting the first guest) and the guest's, which joins with the host's room code. Everything talks
+# Plays a lockstep game through a room, as two players would: a rendezvous node, a NET=1 ROM in two
+# Ares instances stacked on the second display, the host's sm64-online (accepting the first guest,
+# its console player 1) and the guest's, which joins with the host's room code. Everything talks
 # over localhost. Logs go to OUTDIR/node.log, OUTDIR/player1 and OUTDIR/player2 (ares.log, app.log);
 # compare the ares.logs with tools/compare_sums.py. STOP_AT_TICK and SHOT_AT_TICKS apply to both
 # instances (see tools/run_ares.sh). Build the apps first: cargo build --release in netplay/.
-# usage: tools/room_test.sh ROM1 ROM2 SECONDS OUTDIR [sm64-online option...]
+# usage: tools/room_test.sh ROM SECONDS OUTDIR [sm64-online option...]
 # for example --sim-latency-ms 20 --sim-jitter-ms 10 --sim-loss 0.05 (applied by both sides).
 set -euo pipefail
 
-rom1=$1
-rom2=$2
-seconds=$3
-out=$4
-shift 4
+rom=$1
+seconds=$2
+out=$3
+shift 3
 tools="$(cd "$(dirname "$0")" && pwd)"
 bin="$tools/../netplay/target/release"
 node_port=46499
@@ -22,9 +21,9 @@ mkdir -p "$out/player1" "$out/player2"
 "$bin/sm64-online-node" --port $node_port > "$out/node.log" 2>&1 &
 node=$!
 debug="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting DebugServer/Port"
-ARES_SETTINGS="$debug=9301" ARES_WINDOW_SLOT=0 "$tools/run_ares.sh" "$rom1" "$seconds" "$out/player1" &
+ARES_SETTINGS="$debug=9301" ARES_WINDOW_SLOT=0 "$tools/run_ares.sh" "$rom" "$seconds" "$out/player1" &
 run1=$!
-ARES_SETTINGS="$debug=9302" ARES_WINDOW_SLOT=1 "$tools/run_ares.sh" "$rom2" "$seconds" "$out/player2" &
+ARES_SETTINGS="$debug=9302" ARES_WINDOW_SLOT=1 "$tools/run_ares.sh" "$rom" "$seconds" "$out/player2" &
 run2=$!
 trap 'kill $node $run1 $run2 2>/dev/null || true' EXIT
 

@@ -7,6 +7,25 @@ use crate::sc64::Sc64;
 use crate::net::{Net, Simulation};
 use crate::rendezvous;
 use crate::session::{self, Game, NET_HELLO, Stream};
+
+const NET_ROLE: u8 = 5; // src/link.h
+const NET_ROLE_NAME: usize = 2;
+const NET_PROTOCOL: u32 = 3; // src/net.c
+/// Characters of the other player's name the console shows.
+const CONSOLE_NAME: usize = 6;
+
+/// Tells the console which player it plays, and the other player's name, as it can show it: upper
+/// case letters, digits and spaces.
+fn role_message(player: u8, other: &str) -> Msg {
+    let mut m = [0u8; 16];
+    m[0] = NET_ROLE;
+    m[1] = player;
+    let shown = other.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').map(|c| c.to_ascii_uppercase() as u8);
+    for (to, c) in m[NET_ROLE_NAME..NET_ROLE_NAME + CONSOLE_NAME].iter_mut().zip(shown) {
+        *to = c;
+    }
+    m
+}
 use sm64_online_proto::Code;
 use std::net::SocketAddrV4;
 use std::time::Duration;
@@ -58,8 +77,8 @@ pub struct Setup {
 
 /// Plays one game. Ok says how it ended normally (the other player left), Err why it couldn't go on.
 pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
-    // The console: its first message is its hello, which says which player it is. It repeats the
-    // hello until it hears back; only the first goes to the other player.
+    // The console: its first message is its hello, with its protocol version. It repeats the hello
+    // until it hears back; only the first goes to the other player.
     let mut console: Box<dyn Link> = if setup.sc64 {
         log(ui, "Connecting to the SummerCart64...");
         let isv: Option<Box<dyn std::io::Write + Send>> = match &setup.isv_log {
@@ -72,17 +91,17 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         Box::new(Console::connect(setup.ares_port, Duration::from_secs(60), &|| ui.stopped()).map_err(|e| format!("Can't reach Ares: {e}"))?)
     };
     let mut stream = Stream::default();
-    let mut player = None;
-    while player.is_none() {
+    let mut hello = None;
+    while hello.is_none() {
         if ui.stopped() {
             return Ok("Left.".into());
         }
         for m in console.exchange().map_err(|e| e.to_string())? {
-            if m[0] == NET_HELLO && player.is_some() {
-                continue;
-            }
             if m[0] == NET_HELLO {
-                player = Some(m[1]);
+                if hello.is_some() {
+                    continue;
+                }
+                hello = Some(m);
             }
             stream.push(m);
         }
@@ -90,16 +109,12 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
             log(ui, line);
         }
     }
-    let player = player.unwrap();
-    let wanted = if setup.host { 0 } else { 1 };
-    if player != wanted {
-        return Err(format!(
-            "This is the player {} ROM, but the {} plays player {}: load the other ROM.",
-            player + 1,
-            if setup.host { "host" } else { "guest" },
-            wanted + 1
-        ));
+    let protocol = u32::from_be_bytes(hello.unwrap()[12..16].try_into().unwrap());
+    if protocol != NET_PROTOCOL {
+        return Err(format!("The ROM speaks protocol {protocol} and this app {NET_PROTOCOL}: use matching versions."));
     }
+    // The host plays player 1.
+    let player: u8 = if setup.host { 0 } else { 1 };
     // Allowance for a message's trip between the console and this app: it waits for the next
     // exchange, then takes about half of one. The median, as the first exchanges are slow.
     let mut times = vec![];
@@ -110,7 +125,7 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
     }
     times.sort();
     let link_ms = (1.5 * times[times.len() / 2].as_secs_f64() * 1000.0).round() as u16;
-    log(ui, format!("Console ready: player {} (link to the console about {link_ms} ms).", player + 1));
+    log(ui, format!("Console ready (link to the console about {link_ms} ms)."));
 
     let mut net = Net::bind(setup.port, setup.sim).map_err(|e| format!("Can't use UDP port {}: {e}", setup.port))?;
     let lan: Vec<SocketAddrV4> = rendezvous::lan_address(setup.port).into_iter().collect();
@@ -127,6 +142,7 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
     };
     let Some(found) = found else { return Ok("Left.".into()) };
     ui.report(Event::Playing(found.name.clone()));
+    console.send(role_message(player, &found.name));
 
     let game = Game {
         player,
@@ -137,4 +153,18 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         delay: setup.delay,
     };
     session::run(console.as_mut(), &mut net, stream, game, ui)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_names_fit_the_console() {
+        let m = role_message(1, "Zoë-Q (laptop)");
+        assert_eq!((m[0], m[1]), (NET_ROLE, 1));
+        // What the console can't show is dropped, then the first 6 characters, upper case.
+        assert_eq!(&m[NET_ROLE_NAME..NET_ROLE_NAME + 6], b"ZOQ LA");
+        assert_eq!(&role_message(0, "Flo")[NET_ROLE_NAME..NET_ROLE_NAME + 6], b"FLO\0\0\0");
+    }
 }

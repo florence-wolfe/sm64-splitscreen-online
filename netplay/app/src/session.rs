@@ -221,12 +221,11 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
                 }
                 _ => continue,
             };
-            if peer.is_none() {
-                peer = Some(from); // the first address to answer with our session
-            }
-            if Some(from) != peer {
-                continue;
-            }
+            // Packets with our session count from any address, and replies go where the latest came
+            // from: there can be two working paths (home network and public), and if each app kept
+            // the first one it heard from, they could keep different ones and drop each other's
+            // packets. Following the latest also follows a router that moves the mapping.
+            peer = Some(from);
             let now = Instant::now();
             if lost {
                 lost = false;

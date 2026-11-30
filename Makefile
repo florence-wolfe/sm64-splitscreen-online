@@ -21,11 +21,14 @@ RECORD ?= 0
 REPLAY ?=
 # ROOM_FIX=0 keeps Kaze's room callback (src/room.c), to show the room test catches its divergence.
 ROOM_FIX ?= 1
-# NET=1 (with VIEW=1 or 2) plays that player's side of a lockstep game with another console over the
-# link (src/net.c) instead of the player 2 mirror. LINK=ares (src/link_ares.c) or LINK=sc64
-# (src/link_sc64.c, USB on a SummerCart64).
+# NET=1 plays a lockstep game with another console over the link (src/net.c) instead of the player 2
+# mirror, either player's side, as the computer says when the consoles connect. LINK=ares
+# (src/link_ares.c) or LINK=sc64 (src/link_sc64.c, USB on a SummerCart64).
 NET ?= 0
 LINK ?= ares
+# Net builds take vanilla's HUD font (its D) from Super Mario 64 (USA) (tools/patch_rom.py).
+VANILLA ?= vanilla.z64
+VANILLA_FONT_ROM := 0x7E0000
 BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net$(if $(filter sc64,$(LINK)),-sc64))$(if $(VIEW),/view$(VIEW))
 OUT := $(BUILD_DIR)/sm64-splitscreen-online.z64
 
@@ -44,7 +47,12 @@ ASFLAGS := $(ARCH_FLAGS) -Wa,--fatal-warnings \
 LDFLAGS := -L src --no-warn-rwx-segments
 
 all: $(OUT)
-.PHONY: all clean
+.PHONY: all clean patch
+
+# The release patch (NET=1): from Super Mario 64 (USA) to this build, Kaze's hack included.
+patch: $(BUILD_DIR)/sm64-splitscreen-online.bps
+$(BUILD_DIR)/sm64-splitscreen-online.bps: $(OUT) $(VANILLA) tools/bps.py
+	python3 tools/bps.py create $(VANILLA) $(OUT) $@
 
 ifeq ($(FIXED_TICKS),0)
 CFLAGS += -DREALTIME_TICKS
@@ -64,13 +72,15 @@ PATCH_FLAGS += --single-view
 endif
 
 ifeq ($(NET),1)
-ifeq ($(VIEW),)
-$(error NET=1 needs VIEW=1 or VIEW=2: the player this console plays)
+ifneq ($(VIEW),)
+$(error NET=1 builds play either player, so leave VIEW out)
 endif
 ifeq ($(FIXED_TICKS),0)
 $(error NET=1 needs fixed ticks)
 endif
-CFLAGS += -DNET
+CFLAGS += -DNET -DVANILLA_FONT_ROM=$(VANILLA_FONT_ROM)
+PATCH_FLAGS += --single-view --net --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
+NET_INPUTS := $(VANILLA)
 ifeq ($(LINK),sc64)
 CFLAGS += -DLINK_SC64
 else ifneq ($(LINK),ares)
@@ -102,6 +112,18 @@ $(BUILD_DIR)/replay_inputs.o: $(BUILD_DIR)/replay_inputs.c src/replay.h src/hack
 	$(CC) $(CFLAGS) -Isrc -c $< -o $@
 endif
 
+# Net builds: the intro's subtitle as "Online Multiplayer" (src/title.c), made from the base ROM's.
+ifeq ($(NET),1)
+BLOB_OBJS += $(BUILD_DIR)/subtitle.o
+
+$(BUILD_DIR)/subtitle.c: baserom.z64 tools/subtitle.py
+	@mkdir -p $(dir $@)
+	python3 tools/subtitle.py baserom.z64 > $@
+
+$(BUILD_DIR)/subtitle.o: $(BUILD_DIR)/subtitle.c src/title.h src/hack.h
+	$(CC) $(CFLAGS) -Isrc -c $< -o $@
+endif
+
 $(BUILD_DIR)/%.o: src/%.c $(wildcard src/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -125,7 +147,7 @@ $(BUILD_DIR)/loader.elf: $(BUILD_DIR)/loader.o src/loader.ld src/hack.ld
 $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
 	$(OBJCOPY) -O binary $< $@
 
-$(OUT): baserom.z64 $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin $(BUILD_DIR)/blob.syms tools/patch_rom.py
+$(OUT): baserom.z64 $(NET_INPUTS) $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin $(BUILD_DIR)/blob.syms tools/patch_rom.py
 	python3 tools/patch_rom.py baserom.z64 $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin \
 		$(BUILD_DIR)/blob.syms $@ \
 		--blob-ram $(BLOB_RAM) --blob-rom $(BLOB_ROM) --blob-size $(BLOB_SIZE) --loader-ram $(LOADER_RAM) \

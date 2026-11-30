@@ -1,0 +1,23 @@
+/* Lockstep netplay (NET=1 builds, with VIEW=1 or VIEW=2): both consoles run the same game from the
+ * same inputs. Each pass, this console's controller input goes to the other console, and both use it
+ * the input delay later; a pass waits until the other console's input for it has arrived. The
+ * computers pick the input delay from the ping when they connect. Each logic tick's state hash is
+ * exchanged too, so a desync is reported on the tick it happens. */
+#pragma once
+
+#include "hack.h"
+
+/* The largest input delay (passes between reading a controller and using its input) a computer may
+ * choose. */
+#define NET_MAX_INPUT_DELAY 8
+
+/* Waits for the other console to connect, the first time; returns the input delay. */
+u32 net_connect(void);
+
+/* Call once per pass with this console's controller input; fills both players' pads for the pass,
+ * waiting for the other console's input if it hasn't arrived. The first call waits for the other
+ * console to connect. */
+void net_pass(OSContPad local, OSContPad pads[2], u32 pass);
+
+/* Call with each logic tick's state hash. */
+void net_check_sum(u16 tick, u32 hash);

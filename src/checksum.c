@@ -1,6 +1,7 @@
 #include "checksum.h"
 #include "hack.h"
 #include "isviewer.h"
+#include "net.h"
 
 #define MARIO_STATE_SIZE 0xE8
 #define OBJ_ACTIVE_FLAGS 0x74
@@ -57,6 +58,10 @@ void checksum_report(void) {
         }
     }
     isv_printf("sum %u rng=%x mario=%x obj=%x n=%u\n", tick, gRandomSeed16, mario, objects, active);
+#ifdef NET
+    u32 parts[] = { gRandomSeed16, mario, objects, active };
+    net_check_sum(tick, hash_words(0x811C9DC5, (const u8 *)parts, sizeof(parts)));
+#endif
 
 #ifdef CHECKSUM_DUMP_TICK
     /* Diagnostic (EXTRA_CFLAGS=-DCHECKSUM_DUMP_TICK=N): both MarioStates and every active object's

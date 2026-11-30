@@ -3,6 +3,8 @@
 # Ares window (only that window) at the given seconds. With STOP_AT_TICK=N it stops as soon as the log
 # has the state checksum for tick N, so runs end at the same game point however fast Ares goes.
 # usage: tools/run_ares.sh ROM SECONDS OUTDIR [SCREENSHOT_SECOND...]
+# ARES_SETTINGS="--setting Name=value ..." adds Ares settings (for example its debug server).
+# ARES_WINDOW_SLOT=N puts the window N window heights down, for running two instances side by side.
 set -euo pipefail
 
 rom="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -13,23 +15,26 @@ tools="$(cd "$(dirname "$0")" && pwd)"
 ares=${ARES:-/Applications/ares.app/Contents/MacOS/ares}
 
 mkdir -p "$out"
+# Ares saves --setting values into its settings file on exit, so runs use a copy of the user's.
+settings=$(mktemp -d)/settings.bml
+cp "$HOME/Library/Application Support/ares/settings.bml" "$settings"
 # Test runs are deterministic, so Ares runs unthrottled: no waiting on video or audio (muted), and SD
 # rendering. Timings in the log come from the emulated CPU's counter and stay valid. Waiting on video
 # presentation is what makes a covered Ares window crawl at a few frames a second.
-"$ares" --system "Nintendo 64" --no-file-prompt \
+"$ares" --settings-file "$settings" --system "Nintendo 64" --no-file-prompt \
     --setting General/HomebrewMode=true \
     --setting Video/Blocking=false --setting Video/Quality=SD \
     --setting Audio/Blocking=false --setting Audio/Mute=true \
-    "$rom" > "$out/ares.log" 2>&1 &
+    ${ARES_SETTINGS:-} "$rom" > "$out/ares.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2>/dev/null || true' EXIT
 
 # Put the window on the second display, in front, once it exists (see tools/ares_place_window.js).
 for _ in $(seq 50); do
-    [[ -n $(osascript -l JavaScript "$tools/ares_window_id.js") ]] && break
+    [[ -n $(osascript -l JavaScript "$tools/ares_window_id.js" "$pid") ]] && break
     sleep 0.2
 done
-osascript -l JavaScript "$tools/ares_place_window.js" >/dev/null 2>&1 ||
+osascript -l JavaScript "$tools/ares_place_window.js" "$pid" "${ARES_WINDOW_SLOT:-0}" >/dev/null 2>&1 ||
     echo "run_ares.sh: couldn't move the Ares window (Accessibility permission?)" >&2
 
 start=$SECONDS
@@ -40,7 +45,7 @@ done_yet() {
 }
 shoot() {
     local wid
-    wid=$(osascript -l JavaScript "$tools/ares_window_id.js")
+    wid=$(osascript -l JavaScript "$tools/ares_window_id.js" "$pid")
     if [[ -n $wid ]]; then
         screencapture -x -o -l "$wid" "$out/$1.png"
     fi

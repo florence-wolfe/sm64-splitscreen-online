@@ -7,6 +7,7 @@ enum perf_part {
     PERF_LEVEL_SCRIPT, /* level_script_execute, which includes render_game */
     PERF_RENDER,       /* render_game */
     PERF_VSYNC,        /* display_and_vsync and the pacing wait after it */
+    PERF_NET,          /* net_pass, mostly waiting for the other console's input */
 };
 
 /* Call once per game-loop pass, at the same point each time. */

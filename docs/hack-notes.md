@@ -171,7 +171,7 @@ active object in `gObjectPool` (`0x80225DC8`, 240 objects of `0x26C` bytes, from
 | `0x80151000`–`0x80222780` | main code and data |
 | `0x80222780`–`0x8024F660` | main BSS (cleared by the entry point) |
 | `0x8024F660`–`0x80251000` | end of the boot code's 1 MiB copy; libultra variables up to about `0x80250900` |
-| `0x80251000`–`0x80283800` | unreferenced; our code uses `0x80260000`–`0x80270000` |
+| `0x80251000`–`0x80283800` | unreferenced; our code uses `0x80260000`–`0x80270000`, and `NET` builds in Ares the link mailbox at `0x80270000`–`0x80270820` (`src/link_ares.c`) |
 | `0x80283800`–`0x8029A800` | engine segment, loaded from ROM `0xD2780`–`0xE2C10` |
 | `0x8029A800`–`0x8030B000` | three 320×240 16-bit framebuffers |
 | `0x8030B000`–`0x80800000` | main pool; Goddard is loaded at a fixed `0x8041E000`, and ROM `0xE2C40`–`0x117FC0` is DMA'd straight to `0x80780000` |
@@ -212,3 +212,20 @@ a null object (exception 02, PC `0x804448FC`).
   player 1 and player 2 to ports 1 and 2 itself.
 - The editor's host clang reports the `hack.h` layout asserts as failing because macOS pointers are
   8 bytes; the MIPS o32 build is what counts.
+- Ares's debug server (v148, `DebugServer/Enabled`, `DebugServer/Port`) listens on IPv6 localhost
+  only, and drops a client whose first message isn't `+$qSupported...`. It halts the emulation when a
+  client connects; `c` resumes it with no reply, and memory reads and writes (`m`, `M`) are answered
+  while it runs. A request waits for a point in Ares's emulation loop: from about 1 ms to over 20 ms
+  while the game is busy, but several requests sent together are answered together, so
+  `tools/ares_link.py` sends one batch per round. Large reads (1 KiB) slow the emulation
+  noticeably, so it reads only the counters and the next few messages. A client attached before
+  the emulated console powers on gets a stop (`S10`) at power-on and the emulation stays halted. The
+  stop comes in among the replies to the requests in flight, which still get their own replies, so
+  `tools/ares_gdb.py` sets it aside and `tools/ares_link.py` resumes the emulation if the console
+  hasn't sent anything yet (the Windows launchers start Ares and `netplay.py` together). Resetting
+  the console also stops it (`S10`).
+- Ares pauses the emulation while its window is in the background (`Input/Defocus` is `Pause` by
+  default), which would freeze a lockstep game while the player pastes the code; the instructions and
+  launchers set it to `Allow`.
+- Ares saves `--setting` values into `~/Library/Application Support/ares/settings.bml` on exit, so
+  `tools/run_ares.sh` gives it a copy (`--settings-file`).

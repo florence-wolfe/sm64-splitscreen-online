@@ -3,6 +3,7 @@
 #include "autoplay.h"
 #include "checksum.h"
 #include "hack.h"
+#include "net.h"
 #include "perf.h"
 #include "render_state.h"
 #include "replay.h"
@@ -12,22 +13,45 @@
 /* Milestone 1 test: player 2 replays player 1's input from this many game-loop passes ago. */
 #define MIRROR_DELAY_FRAMES 15
 
+#ifndef NET
 static OSContPad history[MIRROR_DELAY_FRAMES];
 static unsigned int head;
+#endif
 static u32 pass;
+
+#if defined(NET) && defined(REPLAY)
+/* Each console replays the route as its own player's input, early by the input delay, and player 2's
+ * console MIRROR_DELAY_FRAMES late as well: then both players get the input they got on each pass when
+ * the route was recorded with the mirror, and a net game reproduces the recording. */
+static void replay_route(OSContPad *pad) {
+    u32 shift = LOCAL_PLAYER == 0 ? 0 : MIRROR_DELAY_FRAMES;
+    u32 delay = net_connect();
+    OSContPad none = { 0 };
+    *pad = none;
+    if (pass + delay >= shift) {
+        replay_apply(pad, pass + delay - shift);
+    }
+}
+#endif
 
 /* Replaces the game loop's osContGetReadData(gControllerPads) call, the start of each pass. */
 void hook_controller_read(OSContPad *pads) {
     perf_pass_start();
     checksum_report();
     osContGetReadData(pads);
-#if defined(REPLAY)
+#if defined(REPLAY) && defined(NET)
+    replay_route(&pads[0]);
+#elif defined(REPLAY)
     replay_apply(&pads[0], pass);
 #elif defined(AUTOPLAY)
     autoplay_apply(&pads[0], pass);
 #endif
 #ifdef RECORD
     record_input(&pads[0], pass);
+#endif
+#ifdef NET
+    /* This console's controller is in port 1 whichever player it plays. */
+    net_pass(pads[0], pads, pass);
 #endif
     pass++;
 
@@ -36,9 +60,11 @@ void hook_controller_read(OSContPad *pads) {
     gControllers[0].controllerData = &pads[0];
     gControllers[1].controllerData = &pads[1];
 
+#ifndef NET
     pads[1] = history[head];
     history[head] = pads[0];
     head = (head + 1) % MIRROR_DELAY_FRAMES;
+#endif
 }
 
 void *hook_level_script_execute(void *cmd) {

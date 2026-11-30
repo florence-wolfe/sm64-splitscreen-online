@@ -2,23 +2,28 @@
 
 ## Next: netplay
 
-1. **USB netplay on hardware** (needs a SummerCart64 and `sc64deployer`; Ares doesn't emulate the
-   cartridge's USB):
-   - On the N64, an SC64 USB driver. It shares the cartridge bus with the game's ROM and audio reads.
-   - On the computer, a relay between USB and the internet (UDP).
-   - Lockstep: the consoles swap inputs every tick with a small fixed input delay, plus the per-tick
-     checksums so a desync is caught on the tick it happens.
-   - A "waiting for player 2" screen at boot until both consoles are connected.
-   - Then the player 2 mirror stand-in (`MIRROR_DELAY_FRAMES` in `src/hook.c`) goes.
-2. **One-console hardware test:** the computer plays player 2 from a recorded route over USB, which
+1. **Netplay in Ares between two computers** (macOS, Steam Deck, Windows):
+   - Done: lockstep (`src/net.c`, `NET=1`). The consoles connect at power-on, swap inputs every pass,
+     and swap per-tick state hashes so a desync is caught on the tick it happens.
+   - Done: `tools/netplay.py` on each computer. Connection codes from STUN, UDP hole punching, the
+     input delay picked from the ping, and every packet carrying all unacknowledged messages so a lost
+     packet costs no resend wait. Tested on one Mac over localhost with simulated latency and loss.
+   - Next: Mac to Steam Deck and Mac to Windows, on the home network and over the internet.
+   - A "waiting for player 2" screen: for now the console waits at power-on on a black screen, with
+     the status only on IS-Viewer and in `netplay.py`.
+2. **USB netplay on hardware** (needs a SummerCart64 and `sc64deployer`; Ares doesn't emulate the
+   cartridge's USB): an SC64 USB driver behind `src/link.h`, sharing the cartridge bus with the game's
+   ROM and audio reads, and its counterpart next to `tools/ares_link.py`.
+3. **One-console hardware test:** the computer plays player 2 from a recorded route over USB, which
    tests the whole input path before a second console is involved.
-3. **Two consoles on a home network, then over the internet.** Measure performance on hardware,
+4. **Two consoles on a home network, then over the internet.** Measure performance on hardware,
    mainly graphics (RDP) time, which Ares doesn't measure, then try further performance levers such as
    RDP settings and microcode.
 
-Lockstep adds input delay: roughly one 33 ms tick per 33 ms of one-way latency, plus a margin for
-jitter. Fine within a region, noticeable across continents. Rollback netcode would hide it by
-re-running several ticks of logic in one frame; that probably doesn't fit in the 10-15 ms of idle time
+Lockstep adds input delay: roughly one 33 ms pass per 33 ms of one-way latency (including both
+console links), plus a margin for jitter; `netplay.py` picks the smallest that covers the ping. Fine
+within a region, noticeable across continents. Rollback netcode would hide it by re-running several
+ticks of logic in one frame; that probably doesn't fit in the 10-15 ms of idle time
 per pass measured in Ares, but measure it before ruling it out.
 
 ## Later: snapshot resync

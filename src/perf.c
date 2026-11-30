@@ -15,6 +15,7 @@ struct view_stats {
     u32 lse;      /* level_script_execute, which includes render_game */
     u32 render;   /* render_game */
     u32 vsync;    /* display_and_vsync */
+    u32 net;      /* net_pass */
 };
 
 static struct view_stats stats[2];
@@ -30,6 +31,7 @@ static u8 view;
 static u32 lse_time;
 static u32 render_time;
 static u32 vsync_time;
+static u32 net_time;
 
 /* Tenths of a millisecond, for printing as %u.%u. */
 static u32 ms10(u32 count) {
@@ -47,9 +49,12 @@ static void report_view(u32 v) {
     u32 render = ms10(s->render / s->passes);
     u32 logic = ms10((s->lse - s->render) / s->passes);
     u32 vsync = ms10(s->vsync / s->passes);
-    isv_printf(" | v%u: n=%u ticks=%u timer=%u pass=%u.%u max=%u.%u logic=%u.%u render=%u.%u vsync=%u.%u",
+    u32 net = ms10(s->net / s->passes);
+    isv_printf(" | v%u: n=%u ticks=%u timer=%u pass=%u.%u max=%u.%u logic=%u.%u render=%u.%u vsync=%u.%u "
+               "net=%u.%u",
                v, s->passes, s->ticks, s->timer, pass / 10, pass % 10, pass_max / 10, pass_max % 10,
-               logic / 10, logic % 10, render / 10, render % 10, vsync / 10, vsync % 10);
+               logic / 10, logic % 10, render / 10, render % 10, vsync / 10, vsync % 10, net / 10,
+               net % 10);
 }
 
 static void report(void) {
@@ -75,6 +80,7 @@ void perf_pass_start(void) {
         s->lse += lse_time;
         s->render += render_time;
         s->vsync += vsync_time;
+        s->net += net_time;
 #ifdef PERF_DETAIL_FROM
         if (pass_number - 1 >= PERF_DETAIL_FROM && pass_number - 1 < PERF_DETAIL_TO) {
             u32 ms = ms10(pass);
@@ -103,6 +109,7 @@ void perf_pass_start(void) {
     lse_time = 0;
     render_time = 0;
     vsync_time = 0;
+    net_time = 0;
 }
 
 void perf_add(enum perf_part part, u32 count) {
@@ -115,6 +122,9 @@ void perf_add(enum perf_part part, u32 count) {
             break;
         case PERF_VSYNC:
             vsync_time += count;
+            break;
+        case PERF_NET:
+            net_time += count;
             break;
     }
 }

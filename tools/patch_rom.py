@@ -47,6 +47,14 @@ SINGLE_VIEW_WORD_PATCHES = (
     (0x801D45F0, 0x00034880, 0x00004825, "power meter y: sll t1, v1, 2 -> move t1, zero"),
     (0x801D45F8, 0x01234821, 0x00000000, "power meter y: addu t1, t1, v1 -> nop"),
     (0x801D4604, 0x01234823, 0x00000000, "power meter y: subu t1, t1, v1 -> nop"),
+    # render_hud_coins draws the shared coin count at the right edge on the line between the halves
+    # (y 0x67); move it to the top row, at vanilla's x (168, 184, 198), between lives and stars.
+    (0x801D4C48, 0x240400FC, 0x240400A8, "coins: coin glyph x 0xFC -> 168"),
+    (0x801D4C50, 0x24050067, 0x240500DE, "coins: coin glyph y 0x67 -> 0xDE"),
+    (0x801D4C5C, 0x2404010C, 0x240400B8, "coins: cross x 0x10C -> 184"),
+    (0x801D4C64, 0x24050067, 0x240500DE, "coins: cross y 0x67 -> 0xDE"),
+    (0x801D4C80, 0x2404011A, 0x240400C6, "coins: count x 0x11A -> 198"),
+    (0x801D4C84, 0x24050067, 0x240500DE, "coins: count y 0x67 -> 0xDE"),
 )
 
 # Single-view HUD (src/hud.c): calls in render_hud.

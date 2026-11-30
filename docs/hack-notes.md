@@ -143,7 +143,10 @@ idle.
   19p`), and camera status (`0x801D4F28`, y = `120p + 0x60`). Single-view builds point the lives and
   camera status calls at `src/hud.c`, which draws only the local player at full-screen spots (lives at
   player 1's spot, camera status at player 2's), drop the second power-meter call, and patch the
-  meter's y to `y0` for every player. Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
+  meter's y to `y0` for every player. The coin count (`0x801D4C38`, both players' coins added) is
+  drawn once at the right edge on the line between the halves (x `0xFC`, y `0x67`); single-view builds
+  move it to the top row at vanilla's x (168). Stars (`0x801D4CA0`) are already at the top right (x
+  `0xFC`, y `0xDE`). Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
   head, `0x80220618` `*`, `0x8022061C` `%d`; `print_text` `0x801CA844`, `print_text_fmt_int`
   `0x801CA640`, `render_hud_tex_lut` `0x801D4250`, `render_hud_small_tex_lut` `0x801D4338`.
 - Rooms: `geo_switch_area` is `0x8019E7B8`, the callback of the `GEO_SWITCH_CASE` commands at ROM

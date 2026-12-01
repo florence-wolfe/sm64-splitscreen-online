@@ -166,6 +166,96 @@ Per tick: `gRandomSeed16` (`0x80296EE0`, u16; `random_u16` at `0x8028C748`), bot
 active object in `gObjectPool` (`0x80225DC8`, 240 objects of `0x26C` bytes, from
 `init_free_object_list` at `0x801C1478`) except drawing-only fields. Kaze's objects are vanilla's
 `0x260` bytes plus a second `cameraToObject` at `0x260` (`play_sound` callers pass `marioObj + 0x260`).
+The save buffer isn't hashed.
+
+## Levels, warps, stars and deaths (groundwork for modes)
+
+Found for game modes (a HORSE-style mode needs to send both players into a chosen star, time a run,
+take one player out of the level, and restart the course), from the decomp and the disassembly, and
+checked in Ares where noted. Levels, courses and acts are numbered as in vanilla
+(`gLevelToCourseNumTable`, `0x80215D98`, matches it).
+
+### Addresses
+
+| What | Address | Notes |
+|---|---|---|
+| `sCurrPlayMode` | `0x80223560` | s16; 0 normal, 2 paused, 3 change area, 4 change level |
+| `set_play_mode` | `0x80154650` | |
+| `sTransitionTimer`, `sTransitionUpdate` | `0x80223564`, `0x80223568` | `gPlayModeCountdown` and `gPlayModeCallback` in `hack.h`; `level_set_transition` is `0x80156828` |
+| `warp_area` | `0x80154EEC` | first call in `play_mode_normal` |
+| `check_instant_warp` | `0x80155128` | called once per player |
+| `update_hud_values` | `0x801560C4` | |
+| `initiate_painting_warp`, `initiate_delayed_warp` | `0x80155700`, `0x80155EA4` | |
+| `play_mode_paused`, `play_mode_change_area`, `play_mode_change_level` | `0x801566FC`, `0x80156840`, `0x8015695C` | |
+| `level_trigger_warp(m, op)` | `0x80155868` | jump table at `0x8021E3B8` |
+| `initiate_warp(level, area, node, arg)` | `0x80155594` | |
+| `sWarpDest` | `0x80223570` | u8 type, level, area, node; u32 arg at `+4` |
+| `sDelayedWarpOp`, `sDelayedWarpTimer`, `sSourceWarpNodeId`, `sDelayedWarpArg` | `0x8022357A`, `0x8022357C`, `0x8022357E`, `0x80223580` | |
+| `play_transition` | `0x8017C6D4` | |
+| `area_get_warp_node` | `0x8017C1AC` | |
+| `lvl_set_current_level` | `0x80157188` | as vanilla, plus clearing both players' coins |
+| `sWarpCheckpointActive` | `0x80215930` | u8 |
+| `gCurrSaveFileNum`, `gCurrCourseNum`, `gCurrActNum`, `gCurrAreaIndex`, `gSavedCourseNum` | `0x80215DF8`, `0x80223E26`, `0x80223E28`, `0x80223E2A`, `0x80223E2C` | s16; from `level_cmd_get_or_set_var` (engine, around `0x80289BC4`) |
+| `gCurrCourseStarFlags` | `0x80215D90` | |
+| `gHudDisplay` | `0x80223588` | one more s16 than vanilla before `flags`: `flags` at `+0xC` (`0x80223594`), `timer` at `+0xE` (`0x80223596`) |
+| `sTimerRunning` | `0x80223586` | u8; `play_mode_normal` adds 1 to the timer per tick while it's set, up to 17999 |
+| `render_hud_timer` | `0x801D4D94` | drawn by `render_hud` when `flags & 0x40` |
+| `gSaveBuffer` | `0x800A9700` | 0x200 bytes in vanilla's layout: 4 files of 2 copies of 0x38 bytes (`courseStars[25]` at `+0xC`), then the menu data at `+0x1C0` |
+| `save_file_load_all`, `read_eeprom_data` | `0x8017B3F0`, `0x8017AD78` | |
+| `save_file_collect_star_or_key`, `save_file_get_star_flags`, `save_file_get_total_star_count` | `0x8017B680`, `0x8017BB18`, `0x8017B9C8` | |
+| `gSaveFileModified`, `gMainMenuDataModified` | `0x802237C5`, `0x802237C6` | |
+| `execute_mario_action(obj, player)` | `0x8015DB44` | does nothing while the action is 0 |
+| `init_mario` (both players) | `0x8015DD58` | |
+| `set_mario_action` | `0x8015C6C0` | |
+| `interact_star_or_key` | `0x801587A0` | |
+| Mario cutscene-action dispatch | `0x80167880` | `0x1373` → `0x80166E50`, `0x1371` → `0x80166B00` (not looked into) |
+| `gMarioStates[1]` | `0x80223478` | |
+| Mario objects | `0x8024A5E0`, `0x8024A5E4` | player 1's (also the object updates' target, below) and player 2's |
+| `gCurrentObject` | `0x8024A5E8` | |
+| `cur_obj_update` | `0x8028DC08` (engine) | |
+
+### What happens
+
+- **Star grab** (`interact_star_or_key`, vanilla's): the player's action becomes `0x1302`, `0x1303`,
+  `0x1307`, `0x1904` or `0x1909` (vanilla's star dances), `interactObj` (`+0x78`) is the star, and
+  its index is `(oBhvParams >> 24) & 0x1F` (`+0x188`). The star goes into the save buffer at once
+  (with the grabbing player's coins as the coin score). The star exit (`WARP_OP_STAR_EXIT`) is
+  vanilla's and warps both players out, since there's one level for both.
+- **Death** (checked in Ares): death actions set `sSourceWarpNodeId` to `0xF1` and call
+  `level_trigger_warp(m, WARP_OP_DEATH)`, and falling off the level does the same with
+  `WARP_OP_WARP_FLOOR`. Kaze's code then puts that player in action `0x1373`, a bubble: a life
+  less, full health, and the bubble flies towards the other player (its height climbed towards a
+  player parked 20000 units up; in the castle, near the other player, it lasted under half a second
+  and play went on). The level is left (Bowser's laugh, to the death warp node) only once every
+  player is in `0x1373`; otherwise the warp is cancelled. A player who dies with no lives left turns
+  invisible with lives at -1 instead.
+- **Exit Course** from the pause menu: `sSourceWarpNodeId = 0xF1`, then `level_trigger_warp(both
+  players, WARP_OP_WARP_FLOOR)`, which takes a life from each and leaves the level as a death, then
+  lives are raised to 2 if lower.
+- **Which player objects react to:** at the start of `cur_obj_update`, if both Mario objects
+  exist, the target (`0x8024A5E0`) becomes player 2's object when player 2 is nearer to the object
+  than the current target. After Mario's own object updates, the target is set back to player 1's
+  (`0x8028DF8C`). Nothing switches it back within a tick, so objects updated after one that chose
+  player 2 compare against player 2. A player far away is never chosen, either way round.
+- **Course intro dialogs:** `load_level_init_text` (vanilla's) shows the course's intro text on entry
+  while the course has no stars in the save (Bob-omb Battlefield's, for one), and holds play mode 3
+  until the dialog is closed.
+
+### Recipes, checked in Ares (split screen, `AUTOPLAY=1`, both players in the castle grounds)
+
+- **Straight into a course and act, without the act select:** set `gCurrActNum`, set
+  `sWarpCheckpointActive` (so `lvl_set_current_level` returns 0), call `initiate_warp(level, 1,
+  0x0A, 0)` (`0x0A` is the painting entry node), then `set_play_mode(4)`. Without the last step,
+  `warp_area` at the start of the next `play_mode_normal` treats the pending warp as one within the
+  current level: both players respawned in the castle grounds instead. Done at the start of a
+  game-loop pass, it loaded Bob-omb Battlefield act 1 on the next pass, both players spinning in
+  from the entry.
+- **Park a player:** action 0, `GRAPH_RENDER_INVISIBLE` on the Mario object (`+2`), `oIntangibleTimer`
+  (`+0x9C`) -1, and 20000 units added to the height (MarioState `+0x40`, object `+0xA4` and the
+  graph node's `+0x24`). The player stayed there, hidden, and the other player played on, died, and
+  turned into a bubble without the level ending.
+- Marking a star of the course in `gSaveBuffer` stopped Bob-omb Battlefield's intro dialog, which
+  also confirms the buffer's address and layout.
 
 ## RAM above the main segment
 

@@ -47,6 +47,9 @@ Mario 64 (USA) to the ROM, Kaze's hack included, which players apply to their ow
 BPS patcher. It copies what it can from that ROM (vanilla's font block among it) instead of carrying
 it (`tools/bps.py`, which also applies patches and checks they reproduce the ROM).
 
+`tools/release.sh VERSION` (like `v0.1.0`) publishes a GitHub release: it builds and checks the patch,
+pushes the tag, and creates the release with the patch; GitHub Actions then adds the app builds.
+
 ## Build
 
 The toolchain comes from the locally built `libdragon-sdk` Docker image (setup is in the balatro-64

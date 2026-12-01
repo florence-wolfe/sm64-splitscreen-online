@@ -1,5 +1,6 @@
 # Tests and builds sm64-online (netplay/) for macOS, Windows and Linux (the Steam Deck). Every run
-# keeps the builds as artifacts; a pushed tag like v0.1.0 also publishes them as a GitHub release.
+# keeps the builds as artifacts; a pushed tag like v0.1.0 also adds them to that tag's GitHub release,
+# which tools/release.sh makes with the ROM patch (it needs the game ROMs, so it isn't built here).
 name: build
 
 on:
@@ -66,6 +67,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+      - run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}

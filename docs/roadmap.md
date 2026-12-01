@@ -12,13 +12,14 @@
      freeze both games with "WAITING FOR PLAYER N" on screen until the link is back (up to 5 minutes).
    - Done: the `netplay/` Rust app (window and command line) and rendezvous node: room codes, the host
      accepts or declines, nodes anyone can run, apps using several nodes at once.
-   - Next: packages of the app for Windows, the Steam Deck and the Mac; a first public node; trying it
-     over the internet. Later, nodes sharing their node lists so apps find new ones.
-   - The console still waits on a black screen at power-on (the app shows the status).
-2. **USB netplay on hardware** (needs a SummerCart64 and `sc64deployer`; Ares doesn't emulate the
-   cartridge's USB): written, not tried on hardware yet. `src/link_sc64.c` (`LINK=sc64`) behind
-   `src/link.h`, sharing the cartridge bus with the game's ROM and audio reads, and `sm64-online --sc64`
-   (`netplay/app/src/sc64.rs`). First test: the real console against Ares on the same Mac, both
+   - Done: player codes instead of the node, for now (two friends playing, no server to run): each app
+     shows its public address (from public STUN servers) as a code, and the players swap codes.
+   - Next: packages of the app for Windows, the Steam Deck and the Mac; trying it over the internet.
+     Later, maybe: nodes again, for short room codes, sharing their node lists so apps find new ones.
+2. **USB netplay on hardware** (needs a SummerCart64; Ares doesn't emulate the cartridge's USB): the ROM
+   runs on a console and shows "WAITING TO CONNECT"; the USB link isn't tried yet. `src/link_sc64.c`
+   (`LINK=sc64`) behind `src/link.h`, sharing the cartridge bus with the game's ROM and audio reads, and
+   the app's window or `sm64-online --sc64` (`netplay/app/src/sc64.rs`). First test: the real console against Ares on the same Mac, both
    replaying the castle route, comparing their state hashes.
 3. **One-console hardware test:** the computer plays player 2 from a recorded route over USB, which
    tests the whole input path before a second console is involved.

@@ -4,16 +4,17 @@
 //! - rendezvous (`S64R`), between an app and a node: hosting a room, asking to join one, and the
 //!   host's answer. A node sees each app's public address as the source of its packets, which is what
 //!   the other app needs to reach it through its router.
-//! - peer (`S64N`), between the two apps once the host has accepted: the hello that opens the path
-//!   through both routers, pings, and the consoles' messages. Each carries the session, the join's
-//!   random id that only the two apps and the node know, so stray packets are ignored.
+//! - peer (`S64N`), between the two apps once they know each other's addresses (from the node, or
+//!   from the players' codes, `PlayerCode`): the hello that opens the path through both routers,
+//!   pings, and the consoles' messages. Each carries the session, a number only the two apps know, so
+//!   stray packets are ignored.
 //!
 //! Every packet starts with the magic, the protocol version and the message type.
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 pub const RENDEZVOUS_MAGIC: [u8; 4] = *b"S64R";
 pub const PEER_MAGIC: [u8; 4] = *b"S64N";
 /// A console message (src/link.h in the ROM): 16 bytes.
@@ -35,27 +36,30 @@ pub struct Code(u64);
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_CHARS: usize = 8;
 
-impl Code {
-    pub fn from_random(bytes: [u8; 5]) -> Code {
-        Code(bytes.iter().fold(0, |code, &b| code << 8 | u64::from(b)))
-    }
-
-    /// Reads a code as people type it: any case, with or without the dash or spaces, and the
-    /// look-alikes I and L for 1 and O for 0.
-    pub fn parse(text: &str) -> Option<Code> {
-        let mut code = 0u64;
-        let mut chars = 0;
-        for c in text.chars().filter(|c| *c != '-' && !c.is_whitespace()) {
+/// The values of a code's characters as people type them: any case, with or without dashes or
+/// spaces, and the look-alikes I and L for 1 and O for 0.
+fn digits(text: &str) -> Option<Vec<u8>> {
+    text.chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .map(|c| {
             let c = match c.to_ascii_uppercase() {
                 'I' | 'L' => '1',
                 'O' => '0',
                 c => c,
             };
-            let value = ALPHABET.iter().position(|&a| char::from(a) == c)?;
-            code = code << 5 | value as u64;
-            chars += 1;
-        }
-        (chars == CODE_CHARS).then_some(Code(code))
+            ALPHABET.iter().position(|&a| char::from(a) == c).map(|v| v as u8)
+        })
+        .collect()
+}
+
+impl Code {
+    pub fn from_random(bytes: [u8; 5]) -> Code {
+        Code(bytes.iter().fold(0, |code, &b| code << 8 | u64::from(b)))
+    }
+
+    pub fn parse(text: &str) -> Option<Code> {
+        let digits = digits(text)?;
+        (digits.len() == CODE_CHARS).then(|| Code(digits.iter().fold(0, |code, &d| code << 5 | u64::from(d))))
     }
 
     fn to_bytes(self) -> [u8; 5] {
@@ -72,6 +76,75 @@ impl fmt::Display for Code {
             }
             let value = (self.0 >> (5 * (CODE_CHARS - 1 - i))) & 31;
             write!(f, "{}", char::from(ALPHABET[value as usize]))?;
+        }
+        Ok(())
+    }
+}
+
+/// What a player sends the other to meet without a node: the app's public address (as a STUN server
+/// sees it) and its home-network address, as 20 characters of Crockford's base32 in groups of 4, like
+/// `0RJ8-62H4-0Z2C-0R81-RVXG`. That's 96 bits of addresses and a 4-bit check, which catches most typing
+/// mistakes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PlayerCode {
+    /// 0.0.0.0:0 if unknown (no STUN server answered): the code then works only at home.
+    pub public: SocketAddrV4,
+    pub lan: SocketAddrV4,
+}
+
+const PLAYER_CODE_CHARS: usize = 20;
+
+impl PlayerCode {
+    pub fn to_bytes(self) -> [u8; 12] {
+        let mut b = [0u8; 12];
+        for (at, a) in [(0, self.public), (6, self.lan)] {
+            b[at..at + 4].copy_from_slice(&a.ip().octets());
+            b[at + 4..at + 6].copy_from_slice(&a.port().to_be_bytes());
+        }
+        b
+    }
+
+    fn from_bytes(b: [u8; 12]) -> PlayerCode {
+        let addr = |at: usize| {
+            let ip: [u8; 4] = b[at..at + 4].try_into().unwrap();
+            SocketAddrV4::new(Ipv4Addr::from(ip), u16::from_be_bytes([b[at + 4], b[at + 5]]))
+        };
+        PlayerCode { public: addr(0), lan: addr(6) }
+    }
+
+    /// The top 4 bits of the addresses' FNV-1a hash, which depend on every bit of them.
+    fn check(bytes: &[u8; 12]) -> u128 {
+        u128::from(bytes.iter().fold(0x811C_9DC5u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) >> 28)
+    }
+
+    /// The code's 100 bits: the addresses, then the check.
+    fn value(self) -> u128 {
+        let bytes = self.to_bytes();
+        let mut wide = [0u8; 16];
+        wide[4..].copy_from_slice(&bytes);
+        u128::from_be_bytes(wide) << 4 | PlayerCode::check(&bytes)
+    }
+
+    pub fn parse(text: &str) -> Option<PlayerCode> {
+        let digits = digits(text)?;
+        if digits.len() != PLAYER_CODE_CHARS {
+            return None;
+        }
+        let value = digits.iter().fold(0u128, |v, &d| v << 5 | u128::from(d));
+        let bytes: [u8; 12] = (value >> 4).to_be_bytes()[4..].try_into().unwrap();
+        (value & 0xF == PlayerCode::check(&bytes)).then(|| PlayerCode::from_bytes(bytes))
+    }
+}
+
+impl fmt::Display for PlayerCode {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let value = self.value();
+        for i in 0..PLAYER_CODE_CHARS {
+            if i > 0 && i % 4 == 0 {
+                f.write_str("-")?;
+            }
+            let digit = (value >> (5 * (PLAYER_CODE_CHARS - 1 - i))) & 31;
+            write!(f, "{}", char::from(ALPHABET[digit as usize]))?;
         }
         Ok(())
     }
@@ -114,8 +187,8 @@ pub enum Refusal {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Peer {
     /// Sent to every address the other app might have until it answers; `heard` says this app has
-    /// heard from it. `link_ms` is this app's allowance for its console link.
-    Hello { player: u8, heard: bool, link_ms: u16 },
+    /// heard from it. `link_ms` is this app's allowance for its console link; `name`, its player's.
+    Hello { player: u8, heard: bool, link_ms: u16, name: String },
     /// `sent_us` is the sender's clock, returned as is in the pong.
     Ping { sent_us: u64 },
     Pong { sent_us: u64 },
@@ -180,8 +253,8 @@ pub fn encode_peer(session: u64, message: &Peer) -> Vec<u8> {
     use Peer::*;
     let mut w = Writer::new(PEER_MAGIC);
     match message {
-        Hello { player, heard, link_ms } => {
-            w.u8(1).u64(session).u8(*player).u8(u8::from(*heard)).u16(*link_ms);
+        Hello { player, heard, link_ms, name } => {
+            w.u8(1).u64(session).u8(*player).u8(u8::from(*heard)).u16(*link_ms).name(name);
         }
         Ping { sent_us } => {
             w.u8(2).u64(session).u64(*sent_us);
@@ -252,7 +325,7 @@ fn decode_peer(kind: u8, r: &mut Reader) -> Option<Packet> {
     use Peer::*;
     let session = r.u64()?;
     let message = match kind {
-        1 => Hello { player: r.u8()?, heard: r.flag()?, link_ms: r.u16()? },
+        1 => Hello { player: r.u8()?, heard: r.flag()?, link_ms: r.u16()?, name: r.name()? },
         2 => Ping { sent_us: r.u64()? },
         3 => Pong { sent_us: r.u64()? },
         4 => {
@@ -403,6 +476,42 @@ mod tests {
     }
 
     #[test]
+    fn player_codes_print_and_parse() {
+        let code = PlayerCode { public: addr("203.0.113.5:61000"), lan: addr("192.168.1.28:46464") };
+        let text = code.to_string();
+        assert_eq!(text.len(), 24);
+        assert_eq!(text.matches('-').count(), 4);
+        assert_eq!(PlayerCode::parse(&text), Some(code));
+        assert_eq!(PlayerCode::parse(&text.to_lowercase().replace('-', " ")), Some(code));
+        let unknown = PlayerCode { public: addr("0.0.0.0:0"), lan: addr("10.0.0.2:46464") };
+        assert_eq!(PlayerCode::parse(&unknown.to_string()), Some(unknown));
+    }
+
+    #[test]
+    fn player_code_mistakes_are_caught() {
+        let code = PlayerCode { public: addr("203.0.113.5:61000"), lan: addr("192.168.1.28:46464") };
+        let text: Vec<char> = code.to_string().chars().filter(|&c| c != '-').collect();
+        // Every one-character typo but the 1 in 16 the check can't tell.
+        let mut caught = 0;
+        let mut typos = 0;
+        for i in 0..text.len() {
+            for &other in ALPHABET {
+                let other = char::from(other);
+                if other == text[i] {
+                    continue;
+                }
+                let mut typo = text.clone();
+                typo[i] = other;
+                typos += 1;
+                caught += usize::from(PlayerCode::parse(&typo.iter().collect::<String>()).is_none());
+            }
+        }
+        assert!(caught * 100 >= typos * 85, "{caught} of {typos}");
+        assert_eq!(PlayerCode::parse(&code.to_string()[..23]), None); // a character short
+        assert_eq!(PlayerCode::parse("K7QX-2M4P"), None); // a room code
+    }
+
+    #[test]
     fn rendezvous_round_trip() {
         let code = Code::parse("K7QX-2M4P").unwrap();
         let lan = vec![addr("192.168.1.20:46464"), addr("10.0.0.5:46464")];
@@ -426,7 +535,7 @@ mod tests {
     #[test]
     fn peer_round_trip() {
         let messages = [
-            Peer::Hello { player: 1, heard: true, link_ms: 3 },
+            Peer::Hello { player: 1, heard: true, link_ms: 3, name: "Flo".into() },
             Peer::Ping { sent_us: 123_456 },
             Peer::Pong { sent_us: 123_456 },
             Peer::Data { ack: 9, first: 4, messages: vec![[7; 16], [8; 16]] },

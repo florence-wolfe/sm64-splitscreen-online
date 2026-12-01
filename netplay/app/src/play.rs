@@ -1,42 +1,47 @@
 //! One game from start to end, the same from the command line and the window: link to the console,
-//! meet the other player through the nodes, play.
+//! meet the other player by swapping codes, play.
 
 use crate::console::{Console, Msg};
+use crate::direct;
 use crate::link::Link;
 use crate::sc64::Sc64;
 use crate::net::{Net, Simulation};
-use crate::rendezvous;
 use crate::session::{self, Game, NET_HELLO, Stream};
 
 const NET_ROLE: u8 = 5; // src/link.h
 const NET_ROLE_NAME: usize = 2;
 const NET_PROTOCOL: u32 = 3; // src/net.c
-/// Characters of the other player's name the console shows.
-const CONSOLE_NAME: usize = 6;
+/// Characters of a player's name the other console shows.
+pub const NAME_MAX: usize = 6;
 
-/// Tells the console which player it plays, and the other player's name, as it can show it: upper
-/// case letters, digits and spaces.
-fn role_message(player: u8, other: &str) -> Msg {
+/// A name as the console can show it: letters, digits and spaces, at most `NAME_MAX` of them.
+pub fn player_name(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(NAME_MAX).collect()
+}
+
+/// Tells the console which player it plays, and the other player's name, in upper case (the HUD font
+/// has no lower case).
+pub fn role_message(player: u8, other: &str) -> Msg {
     let mut m = [0u8; 16];
     m[0] = NET_ROLE;
     m[1] = player;
-    let shown = other.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').map(|c| c.to_ascii_uppercase() as u8);
-    for (to, c) in m[NET_ROLE_NAME..NET_ROLE_NAME + CONSOLE_NAME].iter_mut().zip(shown) {
-        *to = c;
+    for (to, c) in m[NET_ROLE_NAME..NET_ROLE_NAME + NAME_MAX].iter_mut().zip(player_name(other).bytes()) {
+        *to = c.to_ascii_uppercase();
     }
     m
 }
-use sm64_online_proto::Code;
-use std::net::SocketAddrV4;
+use sm64_online_proto::PlayerCode;
 use std::time::Duration;
 
 /// What the netcode tells the person playing.
 pub enum Event {
     /// A line for the log.
     Log(String),
-    /// The host's room is listed under this code.
-    Room(Code),
-    /// Matched with the other player (their name); the game starts once the apps reach each other.
+    /// This app's code, to send to the other player (again if it changed).
+    Code(PlayerCode),
+    /// What was typed as the other player's code won't do (why): ask again.
+    BadCode(String),
+    /// Reached the other player (their name).
     Playing(String),
     /// The connection's latest numbers, every few seconds during play.
     Status(String),
@@ -45,12 +50,8 @@ pub enum Event {
 /// The command line or the window.
 pub trait Ui {
     fn report(&mut self, event: Event);
-    /// Host: someone asks to join.
-    fn ask(&mut self, guest: &str);
-    /// Host: the answer to the last `ask`, once there is one.
-    fn answer(&mut self) -> Option<bool>;
-    /// Guest: joining failed (`why`); another code to try, or None to give up.
-    fn retry_code(&mut self, why: &str) -> Option<Code>;
+    /// The other player's code as typed, once there is one.
+    fn their_code(&mut self) -> Option<String>;
     /// The person left: end the game.
     fn stopped(&self) -> bool;
 }
@@ -60,10 +61,8 @@ pub fn log(ui: &mut dyn Ui, line: impl Into<String>) {
 }
 
 pub struct Setup {
+    /// The host plays player 1, the other player player 2.
     pub host: bool,
-    /// Guest: the room to join.
-    pub code: Option<Code>,
-    pub nodes: Vec<SocketAddrV4>,
     pub name: String,
     pub ares_port: u16,
     pub port: u16,
@@ -85,7 +84,9 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
             Some(path) => Some(Box::new(std::fs::File::create(path).map_err(|e| format!("Can't write {}: {e}", path.display()))?)),
             None => None,
         };
-        Box::new(Sc64::open(isv)?)
+        let sc64 = Sc64::open(isv)?;
+        log(ui, "SummerCart64 found. Waiting for the game: start it from the SD card.");
+        Box::new(sc64)
     } else {
         log(ui, format!("Connecting to Ares's debug server on port {}...", setup.ares_port));
         Box::new(Console::connect(setup.ares_port, Duration::from_secs(60), &|| ui.stopped()).map_err(|e| format!("Can't reach Ares: {e}"))?)
@@ -128,29 +129,14 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
     log(ui, format!("Console ready (link to the console about {link_ms} ms)."));
 
     let mut net = Net::bind(setup.port, setup.sim).map_err(|e| format!("Can't use UDP port {}: {e}", setup.port))?;
-    let lan: Vec<SocketAddrV4> = rendezvous::lan_address(setup.port).into_iter().collect();
-    let found = if setup.host {
-        rendezvous::host(&mut net, &setup.nodes, &setup.name, &lan, ui)?
-    } else {
-        let mut code = setup.code.ok_or("Join which room?")?;
-        loop {
-            match rendezvous::join(&mut net, &setup.nodes, code, &setup.name, &lan, ui) {
-                Ok(found) => break found,
-                Err(why) => code = ui.retry_code(&why).ok_or(why)?,
-            }
-        }
-    };
-    let Some(found) = found else { return Ok("Left.".into()) };
-    ui.report(Event::Playing(found.name.clone()));
-    console.send(role_message(player, &found.name));
-
+    let Some(met) = direct::meet(&mut net, setup.port, ui)? else { return Ok("Left.".into()) };
     let game = Game {
         player,
         link_ms,
-        session: found.session,
-        candidates: found.candidates,
-        answer: found.answer,
+        session: met.session,
+        candidates: met.candidates,
         delay: setup.delay,
+        name: setup.name.clone(),
     };
     session::run(console.as_mut(), &mut net, stream, game, ui)
 }
@@ -166,5 +152,12 @@ mod tests {
         // What the console can't show is dropped, then the first 6 characters, upper case.
         assert_eq!(&m[NET_ROLE_NAME..NET_ROLE_NAME + 6], b"ZOQ LA");
         assert_eq!(&role_message(0, "Flo")[NET_ROLE_NAME..NET_ROLE_NAME + 6], b"FLO\0\0\0");
+    }
+
+    #[test]
+    fn names_are_cut_to_what_the_console_shows() {
+        assert_eq!(player_name("florencewolfe"), "floren");
+        assert_eq!(player_name("Zoë-Q (laptop)"), "ZoQ la");
+        assert_eq!(player_name("!?"), "");
     }
 }

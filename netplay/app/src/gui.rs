@@ -1,51 +1,139 @@
-//! The window: host or join, the room code to share, the host's accept or decline, the game's status
-//! and log. It starts Ares with the right ROM (host: player 1, guest: player 2) and plays the game
-//! (play.rs) on another thread, which reports here through channels.
+//! The window: host or join, this player's code to share and a field for the other's, the game's
+//! status and log. It plays the game (play.rs) on another thread, which reports here through channels, with
+//! the console on a SummerCart64 (Ares is for testing, from the command line).
 
 use crate::net::Simulation;
-use crate::play::{self, Event, Setup, Ui};
-use eframe::egui;
-use sm64_online_proto::{Code, DEFAULT_APP_PORT};
-use std::process::{Child, Command};
+use crate::play::{self, Event, NAME_MAX, Setup, Ui};
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle, Vec2};
+use sm64_online_proto::{DEFAULT_APP_PORT, PlayerCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 const TITLE: &str = "SM64 Splitscreen Online";
-const ARES_PORT: u16 = 9123;
 const LOG_LINES: usize = 500;
+/// The window's width; its height follows what's in it.
+const WIDTH: f32 = 440.0;
+const MARGIN: i8 = 24;
+const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
+
+const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
+const CARD: Color32 = Color32::from_rgb(0x22, 0x24, 0x2c);
+const FIELD: Color32 = Color32::from_rgb(0x2e, 0x31, 0x3b);
+const HOVER: Color32 = Color32::from_rgb(0x3a, 0x3e, 0x4a);
+const TEXT: Color32 = Color32::from_rgb(0xec, 0xed, 0xf0);
+const MUTED: Color32 = Color32::from_rgb(0x9a, 0xa0, 0xad);
+const RED: Color32 = Color32::from_rgb(0xd9, 0x3a, 0x30);
+const GREEN: Color32 = Color32::from_rgb(0x2f, 0x9e, 0x5b);
+const WARN: Color32 = Color32::from_rgb(0xff, 0x9b, 0x8f);
+/// Font weights, for the variable system fonts (macOS); others ignore them.
+const BOLD: f32 = 700.0;
+const SEMIBOLD: f32 = 600.0;
+
+/// The system's interface font where it's at a known place: egui's own reads thin.
+const SYSTEM_FONTS: [&str; 4] = [
+    "/System/Library/Fonts/SFNS.ttf",
+    "C:\\Windows\\Fonts\\segoeui.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf", // SteamOS, Arch
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", // Debian, Ubuntu
+];
 
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(TITLE).with_inner_size([460.0, 560.0]),
+        viewport: egui::ViewportBuilder::default().with_title(TITLE).with_inner_size([WIDTH, 420.0]).with_resizable(false),
         ..Default::default()
     };
-    eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native(
+        TITLE,
+        options,
+        Box::new(|cc| {
+            style(&cc.egui_ctx);
+            Ok(Box::new(App::new(cc)))
+        }),
+    )
 }
 
-/// Next to this program, where the packages put Ares and the ROMs.
-fn beside_app(relative: &str) -> String {
-    let exe = std::env::current_exe().ok();
-    exe.and_then(|exe| exe.parent().map(|dir| dir.join(relative).display().to_string())).unwrap_or_default()
+fn style(ctx: &egui::Context) {
+    if let Some(font) = SYSTEM_FONTS.iter().find_map(|path| std::fs::read(path).ok()) {
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert("system".into(), Arc::new(egui::FontData::from_owned(font)));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system".into());
+        ctx.set_fonts(fonts);
+    }
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.all_styles_mut(|style| {
+        style.text_styles = [
+            (TextStyle::Heading, FontId::proportional(24.0)),
+            (TextStyle::Body, FontId::proportional(16.0)),
+            (TextStyle::Button, FontId::proportional(16.0)),
+            (TextStyle::Small, FontId::proportional(13.0)),
+            (TextStyle::Monospace, FontId::monospace(16.0)),
+        ]
+        .into();
+        style.spacing.item_spacing = Vec2::new(8.0, 10.0);
+        style.spacing.button_padding = Vec2::new(16.0, 8.0);
+        let v = &mut style.visuals;
+        v.panel_fill = BACKGROUND;
+        v.extreme_bg_color = FIELD; // text fields
+        v.selection.bg_fill = RED.gamma_multiply(0.6);
+        v.selection.stroke.color = TEXT;
+        let w = &mut v.widgets;
+        for (state, fill) in [(&mut w.noninteractive, CARD), (&mut w.inactive, FIELD), (&mut w.hovered, HOVER), (&mut w.active, HOVER), (&mut w.open, FIELD)] {
+            state.bg_fill = fill;
+            state.weak_bg_fill = fill;
+            state.fg_stroke.color = TEXT;
+            state.corner_radius = CornerRadius::same(8);
+        }
+        w.noninteractive.bg_stroke.color = FIELD; // separators
+        w.inactive.bg_stroke = egui::Stroke::NONE;
+    });
 }
 
-fn default_ares() -> String {
-    if cfg!(target_os = "macos") {
-        "/Applications/ares.app/Contents/MacOS/ares".into()
-    } else if cfg!(windows) {
-        beside_app("ares/ares.exe")
-    } else {
-        "flatpak run dev.ares.ares".into()
+/// A rounded panel, the full width.
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(CARD).corner_radius(12).inner_margin(16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
+}
+
+/// A small label over a field or a value.
+fn caption(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).small().color(MUTED));
+}
+
+/// A button filled with a colour, at least `size` (0 high: as high as a text field).
+fn solid(ui: &mut egui::Ui, text: &str, fill: Color32, size: Vec2) -> bool {
+    let text = RichText::new(text).color(Color32::WHITE).variation(*b"wght", SEMIBOLD);
+    let button = egui::Button::new(centered(text)).fill(fill).stroke(egui::Stroke::NONE);
+    ui.add(button.min_size(size)).clicked()
+}
+
+fn plain(ui: &mut egui::Ui, text: &str, size: Vec2) -> bool {
+    ui.add(egui::Button::new(centered(text)).min_size(size)).clicked()
+}
+
+/// A button's text in the middle of it, whatever the layout around it.
+fn centered<'a>(text: impl Into<egui::Atom<'a>>) -> (egui::Atom<'a>, egui::Atom<'a>, egui::Atom<'a>) {
+    (egui::Atom::grow(), text.into(), egui::Atom::grow())
+}
+
+/// A line of text that wraps, in a colour.
+fn note(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
+    ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+}
+
+/// Sizes the window to its contents, which change with what it shows.
+fn fit_height(ctx: &egui::Context, height: f32) {
+    let height = height.ceil();
+    let now = ctx.input(|i| i.viewport().inner_rect.map(|r| r.height()));
+    if now.is_some_and(|now| (now - height).abs() >= 1.0) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(WIDTH, height)));
     }
 }
 
 struct Settings {
     name: String,
-    /// The program, or "flatpak run ID".
-    ares: String,
-    rom: String,
-    /// One address[:port] per line.
-    nodes: String,
     port: String,
 }
 
@@ -53,22 +141,13 @@ impl Settings {
     fn load(storage: Option<&dyn eframe::Storage>) -> Settings {
         let get = |key: &str, default: String| storage.and_then(|s| s.get_string(key)).unwrap_or(default);
         Settings {
-            name: get("name", crate::default_name()),
-            ares: get("ares", default_ares()),
-            rom: get("rom", beside_app("sm64-splitscreen-online.z64")),
-            nodes: get("nodes", String::new()),
+            name: play::player_name(&get("name", crate::default_name())),
             port: get("port", DEFAULT_APP_PORT.to_string()),
         }
     }
 
     fn save(&self, storage: &mut dyn eframe::Storage) {
-        for (key, value) in [
-            ("name", &self.name),
-            ("ares", &self.ares),
-            ("rom", &self.rom),
-            ("nodes", &self.nodes),
-            ("port", &self.port),
-        ] {
+        for (key, value) in [("name", &self.name), ("port", &self.port)] {
             storage.set_string(key, value.clone());
         }
     }
@@ -77,16 +156,14 @@ impl Settings {
 /// From the game's thread.
 enum FromGame {
     Event(Event),
-    Knock(String),
-    CodeRejected(String),
     Ended(Result<String, String>),
 }
 
 /// The game's side of the channels: play.rs's Ui.
 struct Window {
     to_app: mpsc::Sender<FromGame>,
-    answers: mpsc::Receiver<bool>,
-    codes: mpsc::Receiver<Code>,
+    /// The other player's code, as typed.
+    codes: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
     ctx: egui::Context,
 }
@@ -103,24 +180,8 @@ impl Ui for Window {
         self.send(FromGame::Event(event));
     }
 
-    fn ask(&mut self, guest: &str) {
-        self.send(FromGame::Knock(guest.into()));
-    }
-
-    fn answer(&mut self) -> Option<bool> {
-        self.answers.try_recv().ok()
-    }
-
-    fn retry_code(&mut self, why: &str) -> Option<Code> {
-        self.send(FromGame::CodeRejected(why.into()));
-        while !self.stopped() {
-            match self.codes.recv_timeout(Duration::from_millis(100)) {
-                Ok(code) => return Some(code),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-        }
-        None
+    fn their_code(&mut self) -> Option<String> {
+        self.codes.try_recv().ok()
     }
 
     fn stopped(&self) -> bool {
@@ -132,29 +193,30 @@ impl Ui for Window {
 struct Game {
     host: bool,
     from_game: mpsc::Receiver<FromGame>,
-    answers: mpsc::Sender<bool>,
-    codes: mpsc::Sender<Code>,
+    codes: mpsc::Sender<String>,
     stop: Arc<AtomicBool>,
-    room: Option<Code>,
+    /// This app's code, once it has one.
+    my_code: Option<PlayerCode>,
+    /// The other player's code went to the game, which hasn't said it's wrong.
+    code_sent: bool,
+    bad_code: Option<String>,
     playing: Option<String>,
-    knock: Option<String>,
-    code_rejected: Option<String>,
     status: Option<String>,
     ended: Option<Result<String, String>>,
 }
 
 struct App {
     settings: Settings,
+    /// The other player's code, as typed.
     code: String,
     game: Option<Game>,
-    ares: Option<Child>,
     log: Vec<String>,
     problem: Option<String>,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> App {
-        App { settings: Settings::load(cc.storage), code: String::new(), game: None, ares: None, log: vec![], problem: None }
+        App { settings: Settings::load(cc.storage), code: String::new(), game: None, log: vec![], problem: None }
     }
 
     fn log(&mut self, line: String) {
@@ -164,52 +226,13 @@ impl App {
         }
     }
 
-    fn close_ares(&mut self) {
-        if let Some(mut ares) = self.ares.take() {
-            let _ = ares.kill();
-            let _ = ares.wait();
-        }
-    }
-
-    fn start_ares(&mut self, rom: &str) -> Result<(), String> {
-        if !std::path::Path::new(rom).is_file() {
-            return Err(format!("No ROM at {rom} (see Settings)."));
-        }
-        let mut words = self.settings.ares.split_whitespace();
-        let mut command = if self.settings.ares.starts_with("flatpak ") {
-            let mut c = Command::new(words.next().unwrap());
-            c.args(words);
-            c
-        } else {
-            Command::new(&self.settings.ares)
-        };
-        command.args(["--setting", "DebugServer/Enabled=true", "--setting", &format!("DebugServer/Port={ARES_PORT}")]);
-        // Ares pauses the game while its window is in the background, as it is while the code is typed.
-        command.args(["--setting", "Input/Defocus=Allow", rom]);
-        let child = command.spawn().map_err(|e| format!("Can't start Ares ({}): {e} (see Settings).", self.settings.ares))?;
-        self.ares = Some(child);
-        Ok(())
-    }
-
     fn start(&mut self, host: bool, ctx: &egui::Context) {
         self.problem = None;
-        let code = if host {
-            None
-        } else {
-            match Code::parse(&self.code) {
-                Some(code) => Some(code),
-                None => {
-                    self.problem = Some("A room code is 8 letters and digits, like K7QX-2M4P.".into());
-                    return;
-                }
-            }
-        };
-        let lines: Vec<&str> = self.settings.nodes.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        let nodes: Option<Vec<_>> = lines.iter().map(|l| crate::node_address(l)).collect();
-        let (Some(nodes), false) = (nodes, lines.is_empty()) else {
-            self.problem = Some("Check the nodes in Settings: one address per line.".into());
+        let name = self.settings.name.trim().to_string();
+        if name.is_empty() {
+            self.problem = Some("Type your name first.".into());
             return;
-        };
+        }
         let Ok(port) = self.settings.port.trim().parse() else {
             self.problem = Some("Check the UDP port in Settings.".into());
             return;
@@ -217,45 +240,36 @@ impl App {
         if let Some(game) = &self.game {
             game.stop.store(true, Ordering::Relaxed);
         }
-        self.close_ares();
-        let rom = self.settings.rom.clone();
-        if let Err(e) = self.start_ares(&rom) {
-            self.problem = Some(e);
-            return;
-        }
 
         let setup = Setup {
             host,
-            code,
-            nodes,
-            name: self.settings.name.trim().to_string(),
-            ares_port: ARES_PORT,
+            name,
+            ares_port: 0, // not used with the SummerCart64
             port,
             delay: None,
             sim: Simulation::default(),
-            sc64: false,
+            sc64: true,
             isv_log: None,
         };
         let (to_app, from_game) = mpsc::channel();
-        let (answers, answers_in) = mpsc::channel();
         let (codes, codes_in) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let mut window = Window { to_app, answers: answers_in, codes: codes_in, stop: stop.clone(), ctx: ctx.clone() };
+        let mut window = Window { to_app, codes: codes_in, stop: stop.clone(), ctx: ctx.clone() };
         std::thread::spawn(move || {
             let end = play::play(&setup, &mut window);
             window.send(FromGame::Ended(end));
         });
         self.log.clear();
+        self.code.clear();
         self.game = Some(Game {
             host,
             from_game,
-            answers,
             codes,
             stop,
-            room: None,
+            my_code: None,
+            code_sent: false,
+            bad_code: None,
             playing: None,
-            knock: None,
-            code_rejected: None,
             status: None,
             ended: None,
         });
@@ -268,20 +282,17 @@ impl App {
         while let Ok(message) = game.from_game.try_recv() {
             match message {
                 FromGame::Event(Event::Log(line)) => lines.push(line),
-                FromGame::Event(Event::Room(code)) => game.room = Some(code),
+                FromGame::Event(Event::Code(code)) => game.my_code = Some(code),
+                FromGame::Event(Event::BadCode(why)) => {
+                    lines.push(why.clone());
+                    game.bad_code = Some(why);
+                    game.code_sent = false;
+                }
                 FromGame::Event(Event::Playing(name)) => {
                     lines.push(format!("Playing with {name}."));
                     game.playing = Some(name);
                 }
                 FromGame::Event(Event::Status(line)) => game.status = Some(line),
-                FromGame::Knock(name) => {
-                    lines.push(format!("{name} wants to join."));
-                    game.knock = Some(name);
-                }
-                FromGame::CodeRejected(why) => {
-                    lines.push(why.clone());
-                    game.code_rejected = Some(why);
-                }
                 FromGame::Ended(end) => {
                     lines.push(match &end {
                         Ok(why) | Err(why) => why.clone(),
@@ -296,97 +307,106 @@ impl App {
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
+        note(ui, "Start the game from your SummerCart64's SD card, with the cartridge's USB plugged into this computer.", MUTED);
+        ui.add_space(4.0);
+        caption(ui, "YOUR NAME");
         ui.horizontal(|ui| {
-            ui.label("Your name");
-            ui.text_edit_singleline(&mut self.settings.name);
+            let field = egui::TextEdit::singleline(&mut self.settings.name).char_limit(NAME_MAX).desired_width(120.0).margin(FIELD_MARGIN);
+            if ui.add(field).changed() {
+                self.settings.name = play::player_name(&self.settings.name);
+            }
+            ui.label(RichText::new(format!("Up to {NAME_MAX} letters or digits")).small().color(MUTED));
         });
-        ui.add_space(8.0);
-        if ui.button("Host a game").clicked() {
+        ui.add_space(4.0);
+        if solid(ui, "Host a game", RED, Vec2::new(ui.available_width(), 44.0)) {
             self.start(true, ui.ctx());
         }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label("or join with a room code");
-            ui.add(egui::TextEdit::singleline(&mut self.code).desired_width(90.0).hint_text("K7QX-2M4P"));
-            if ui.button("Join").clicked() {
-                self.start(false, ui.ctx());
-            }
-        });
+        if plain(ui, "Join a game", Vec2::new(ui.available_width(), 44.0)) {
+            self.start(false, ui.ctx());
+        }
+        note(ui, "One of you hosts (player 1), the other joins (player 2). Then you swap codes.", MUTED);
+        let ended = self.game.as_ref().and_then(|g| g.ended.as_ref());
+        if let Some(why) = self.problem.as_ref().or(ended.and_then(|e| e.as_ref().err())) {
+            ui.add_space(4.0);
+            let why = why.clone();
+            card(ui, |ui| note(ui, why, WARN));
+        }
     }
 
     fn playing(&mut self, ui: &mut egui::Ui) {
+        let step = self.log.last().cloned().unwrap_or_default();
         let Some(game) = &mut self.game else { return };
         if let Some(name) = &game.playing {
-            ui.label(egui::RichText::new(format!("Playing with {name}")).size(18.0).strong());
-        } else if !game.host {
-            ui.label("Joining...");
+            card(ui, |ui| {
+                caption(ui, "PLAYING WITH");
+                ui.label(RichText::new(name).size(26.0).variation(*b"wght", BOLD).color(TEXT));
+                if let Some(status) = &game.status {
+                    ui.label(RichText::new(status).small().color(MUTED));
+                }
+            });
+        } else if let Some(code) = game.my_code {
+            card(ui, |ui| {
+                caption(ui, if game.host { "YOUR CODE · PLAYER 1" } else { "YOUR CODE · PLAYER 2" });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(code.to_string()).monospace().size(20.0).color(TEXT));
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(code.to_string());
+                    }
+                });
+                note(ui, "Send it to the other player, and type theirs below.", MUTED);
+                ui.add_space(4.0);
+                caption(ui, "THEIR CODE");
+                ui.horizontal(|ui| {
+                    let field = egui::TextEdit::singleline(&mut self.code)
+                        .font(TextStyle::Monospace)
+                        .desired_width(ui.available_width() - 120.0)
+                        .margin(FIELD_MARGIN);
+                    let field = ui.add_enabled(!game.code_sent, field);
+                    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let size = Vec2::new(ui.available_width(), 0.0);
+                    let clicked = ui.add_enabled_ui(!game.code_sent, |ui| solid(ui, "Connect", GREEN, size)).inner;
+                    if (clicked || entered) && !game.code_sent && !self.code.trim().is_empty() {
+                        let _ = game.codes.send(self.code.clone());
+                        game.code_sent = true;
+                        game.bad_code = None;
+                    }
+                });
+                if let Some(why) = &game.bad_code {
+                    note(ui, why, WARN);
+                }
+            });
+        }
+        // The latest step, so it doesn't look stuck while it waits (for the console, the other player).
+        if game.playing.is_none() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                note(ui, step, MUTED);
+            });
         } else {
-            match game.room {
-                Some(code) => {
-                    ui.horizontal(|ui| {
-                        ui.label("Room code");
-                        ui.label(egui::RichText::new(code.to_string()).monospace().size(24.0).strong());
-                        if ui.button("Copy").clicked() {
-                            ui.ctx().copy_text(code.to_string());
-                        }
-                    });
-                    ui.label("Send it to the other player.");
-                }
-                None => {
-                    ui.label("Opening a room...");
-                }
-            }
+            note(ui, step, MUTED);
         }
-        if let Some(name) = game.knock.clone() {
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("{name} wants to join.")).strong());
-            ui.horizontal(|ui| {
-                for (label, accept) in [("Accept", true), ("Decline", false)] {
-                    if ui.button(label).clicked() {
-                        let _ = game.answers.send(accept);
-                        game.knock = None;
-                    }
-                }
-            });
-        }
-        if let Some(why) = game.code_rejected.clone() {
-            ui.add_space(8.0);
-            ui.label(why);
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.code).desired_width(90.0).hint_text("K7QX-2M4P"));
-                if ui.button("Try again").clicked() {
-                    match Code::parse(&self.code) {
-                        Some(code) => {
-                            let _ = game.codes.send(code);
-                            game.code_rejected = None;
-                        }
-                        None => game.code_rejected = Some("A room code is 8 letters and digits, like K7QX-2M4P.".into()),
-                    }
-                }
-            });
-        }
-        if let Some(status) = &game.status {
-            ui.add_space(8.0);
-            ui.label(status);
-        }
-        ui.add_space(8.0);
-        if ui.button("Leave").clicked() {
+        ui.add_space(4.0);
+        if plain(ui, "Leave", Vec2::new(120.0, 0.0)) {
             game.stop.store(true, Ordering::Relaxed);
         }
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
-        ui.collapsing("Settings", |ui| {
-            egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
-                let s = &mut self.settings;
-                for (label, value) in [("Ares", &mut s.ares), ("ROM", &mut s.rom), ("UDP port", &mut s.port)] {
-                    ui.label(label);
-                    ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
-                    ui.end_row();
+        egui::CollapsingHeader::new(RichText::new("Settings").color(MUTED)).show(ui, |ui| {
+            caption(ui, "UDP PORT");
+            ui.add(egui::TextEdit::singleline(&mut self.settings.port).desired_width(120.0).margin(FIELD_MARGIN));
+        });
+    }
+
+    fn log_view(&self, ui: &mut egui::Ui) {
+        if self.log.is_empty() {
+            return;
+        }
+        egui::CollapsingHeader::new(RichText::new("Log").color(MUTED)).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
+                for line in &self.log {
+                    ui.add(egui::Label::new(RichText::new(line).small().color(MUTED)).wrap());
                 }
-                ui.label("Nodes");
-                ui.add(egui::TextEdit::multiline(&mut s.nodes).desired_rows(3).desired_width(f32::INFINITY).hint_text("address[:port], one per line"));
-                ui.end_row();
             });
         });
     }
@@ -395,32 +415,27 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.receive();
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading(TITLE);
-            ui.add_space(8.0);
-            let active = self.game.as_ref().is_some_and(|g| g.ended.is_none());
-            if active {
-                self.playing(ui);
-            } else {
-                self.menu(ui);
-                if let Some(Some(Err(why))) = self.game.as_ref().map(|g| &g.ended) {
-                    ui.add_space(8.0);
-                    ui.colored_label(ui.visuals().warn_fg_color, why);
-                }
-            }
-            if let Some(problem) = &self.problem {
-                ui.add_space(8.0);
-                ui.colored_label(ui.visuals().warn_fg_color, problem);
-            }
-            ui.add_space(8.0);
-            self.settings(ui);
-            ui.separator();
-            egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
-                for line in &self.log {
-                    ui.label(line);
-                }
-            });
-        });
+        let frame = egui::Frame::new().fill(BACKGROUND).inner_margin(MARGIN);
+        let height = egui::CentralPanel::default()
+            .frame(frame)
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(TITLE).heading().variation(*b"wght", BOLD).color(TEXT));
+                    ui.add_space(4.0);
+                    if self.game.as_ref().is_some_and(|g| g.ended.is_none()) {
+                        self.playing(ui);
+                    } else {
+                        self.menu(ui);
+                        self.settings(ui);
+                    }
+                    self.log_view(ui);
+                })
+                .response
+                .rect
+                .height()
+            })
+            .inner;
+        fit_height(ui.ctx(), height + 2.0 * f32::from(MARGIN));
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -432,6 +447,5 @@ impl eframe::App for App {
             game.stop.store(true, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(100)); // time to tell the other player
         }
-        self.close_ares();
     }
 }

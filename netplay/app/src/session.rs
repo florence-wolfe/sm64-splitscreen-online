@@ -1,4 +1,4 @@
-//! The game between the two apps, once the node has introduced them: open a path through both
+//! The game between the two apps, once each has the other's code (direct.rs): open a path through both
 //! routers (each sends hellos to every address the other might have until one answers), ping, pick
 //! the input delay (the host, player 1), and relay the consoles' messages as a reliable, ordered
 //! stream in which every packet carries all messages the other side hasn't acknowledged, so a lost
@@ -10,8 +10,8 @@
 use crate::console::Msg;
 use crate::link::{Link, LinkError};
 use crate::net::Net;
-use crate::play::{Event, Ui, log};
-use sm64_online_proto::{DecodeError, MAX_PER_PACKET, Packet, Peer, Rendezvous, VERSION, decode, encode_peer, encode_rendezvous};
+use crate::play::{Event, Ui, log, role_message};
+use sm64_online_proto::{DecodeError, MAX_PER_PACKET, Packet, Peer, VERSION, decode, encode_peer};
 use std::collections::VecDeque;
 use std::net::SocketAddrV4;
 use std::time::{Duration, Instant};
@@ -30,8 +30,9 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 const PINGS_FOR_DELAY: usize = 25;
 const FAST_PING_EVERY: Duration = Duration::from_millis(20);
 const STATUS_EVERY: Duration = Duration::from_secs(5);
-/// Quiet this long while opening the path: give up.
-const PUNCH: Duration = Duration::from_secs(60);
+/// Quiet this long while opening the path: give up. The other player may still be typing this
+/// app's code.
+const PUNCH: Duration = Duration::from_secs(300);
 /// Quiet this long: the connection is lost, but keep trying.
 const LOST: Duration = Duration::from_secs(5);
 /// Quiet this long: give up.
@@ -93,16 +94,17 @@ pub struct Game {
     pub link_ms: u16,
     pub session: u64,
     pub candidates: Vec<SocketAddrV4>,
-    /// Host only: its answer to the node, sent again if the node knocks again for this join.
-    pub answer: Option<Rendezvous>,
     /// Player 1 only: the input delay to use instead of the one from the ping.
     pub delay: Option<u32>,
+    /// This player's, for the other app.
+    pub name: String,
 }
 
 /// Plays until the game ends. Ok says how it ended normally (the other player left, or this one),
 /// Err why it couldn't go on.
 pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game, ui: &mut dyn Ui) -> Result<String, String> {
-    let Game { player, link_ms, session, candidates, answer, delay: delay_override } = game;
+    let Game { player, link_ms, session, candidates, delay: delay_override, name } = game;
+    let mut peer_name: Option<String> = None;
     let clock = Instant::now();
     let mut peer: Option<SocketAddrV4> = None;
     let mut peer_heard_us = false;
@@ -135,9 +137,9 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
         // Opening the path: hellos to every address the other app might have until it answers.
         if !connected && now >= next_hello {
             if now - last_received > PUNCH {
-                return Err("Couldn't reach the other player (their router may block it: try Tailscale).".into());
+                return Err("Couldn't reach the other player. Check that you both typed each other's code; if you did, a router may block it: try Tailscale.".into());
             }
-            let hello = encode_peer(session, &Peer::Hello { player, heard: peer.is_some(), link_ms });
+            let hello = encode_peer(session, &Peer::Hello { player, heard: peer.is_some(), link_ms, name: name.clone() });
             let targets = match peer {
                 Some(peer) => vec![peer],
                 None => candidates.clone(),
@@ -209,13 +211,6 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
         for (data, from) in net.receive(wait) {
             let message = match decode(&data) {
                 Ok(Packet::Peer { session: s, message }) if s == session => message,
-                Ok(Packet::Rendezvous(Rendezvous::Knock { join, .. })) if join == session => {
-                    // The node didn't get our answer; the guest is still asking.
-                    if let Some(answer) = &answer {
-                        net.send_now(&encode_rendezvous(answer), from);
-                    }
-                    continue;
-                }
                 Err(DecodeError::Version(v)) if Some(from) == peer || candidates.contains(&from) => {
                     return Err(format!("The other player's app speaks protocol version {v}, this one {VERSION}: update both."));
                 }
@@ -233,14 +228,20 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
             }
             last_received = now;
             match message {
-                Peer::Hello { player: other, heard, link_ms: theirs } => {
+                Peer::Hello { player: other, heard, link_ms: theirs, name: their_name } => {
                     peer_link_ms = theirs;
                     if other == player {
-                        return bye(net, peer, Err(format!("Both consoles are player {}: one side needs the other player's ROM.", player + 1)));
+                        let chose = if player == 0 { "Host" } else { "Join" };
+                        return bye(net, peer, Err(format!("You both chose {chose}: one of you has to pick the other.")));
+                    }
+                    if peer_name.is_none() {
+                        ui.report(Event::Playing(their_name.clone()));
+                        console.send(role_message(player, &their_name));
+                        peer_name = Some(their_name);
                     }
                     peer_heard_us |= heard;
                     if !heard || connected {
-                        net.send_to(encode_peer(session, &Peer::Hello { player, heard: true, link_ms }), from);
+                        net.send_to(encode_peer(session, &Peer::Hello { player, heard: true, link_ms, name: name.clone() }), from);
                     }
                 }
                 Peer::Ping { sent_us } => {

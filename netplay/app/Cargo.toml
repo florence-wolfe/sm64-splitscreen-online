@@ -1,6 +1,6 @@
 [package]
 name = "sm64-online"
-description = "Online play for SM64 Splitscreen: rooms, the console link and lockstep netplay"
+description = "Online play for SM64 Splitscreen: player codes, the console link and lockstep netplay"
 version.workspace = true
 edition.workspace = true
 

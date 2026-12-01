@@ -17,7 +17,13 @@ player codes instead (in a chat, say), which hold each app's addresses.
 
 ## Building
 
-Rust 1.92 or newer: `cargo build --release`. The programs go to `target/release/`.
+Rust 1.92 or newer: `cargo build --release`. The programs go to `target/release/`. On Linux,
+serialport needs libudev (`libudev-dev` on Debian and Ubuntu).
+
+GitHub Actions (`.github/workflows/build.yml`) tests and builds the app for macOS (Apple Silicon),
+Windows and Linux on every push, and publishes the builds as a release for each tag like `v0.1.0`.
+macOS stops a downloaded program that isn't signed: right-click it and choose Open the first time, or
+run `xattr -d com.apple.quarantine sm64-online`.
 
 ## The room server
 

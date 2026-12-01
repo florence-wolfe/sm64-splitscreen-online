@@ -1,0 +1,71 @@
+# Tests and builds sm64-online (netplay/) for macOS, Windows and Linux (the Steam Deck). Every run
+# keeps the builds as artifacts; a pushed tag like v0.1.0 also publishes them as a GitHub release.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: sm64-online-macos-arm64
+          - os: windows-latest
+            name: sm64-online-windows-x64
+          - os: ubuntu-22.04 # an older glibc, so the build runs on older Linux too
+            name: sm64-online-linux-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: netplay
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: netplay
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        # serialport finds the SummerCart64's port through libudev.
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+      - run: cargo test --workspace --release
+      - run: cargo build --release -p sm64-online
+      # Archives keep the program's executable bit, which an artifact alone would lose.
+      - name: Package
+        run: |
+          mkdir -p ../dist
+          if [[ $RUNNER_OS == Windows ]]; then
+            7z a ../dist/${{ matrix.name }}.zip ./target/release/sm64-online.exe
+          else
+            tar -czf ../dist/${{ matrix.name }}.tar.gz -C target/release sm64-online
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

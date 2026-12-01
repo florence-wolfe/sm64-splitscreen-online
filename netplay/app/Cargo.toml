@@ -9,3 +9,4 @@ eframe = { version = "0.35", default-features = false, features = ["accesskit", 
 getrandom = "0.4"
 serialport = "4.10.1"
 sm64-online-proto = { path = "../proto" }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }

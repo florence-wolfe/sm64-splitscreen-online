@@ -1,11 +1,11 @@
-//! The window: host or join, this player's code to share and a field for the other's, the game's
-//! status and log. It plays the game (play.rs) on another thread, which reports here through channels, with
+//! The window: host or join; then the room code to share and the host's accept or decline, or, without
+//! a room server, this player's code to share and a field for the other's; the game's status and log. It plays the game (play.rs) on another thread, which reports here through channels, with
 //! the console on a SummerCart64 (Ares is for testing, from the command line).
 
 use crate::net::Simulation;
 use crate::play::{self, Event, NAME_MAX, Setup, Ui};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle, Vec2};
-use sm64_online_proto::{DEFAULT_APP_PORT, PlayerCode};
+use sm64_online_proto::{Code, DEFAULT_APP_PORT, PlayerCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -16,6 +16,9 @@ const LOG_LINES: usize = 500;
 const WIDTH: f32 = 440.0;
 const MARGIN: i8 = 24;
 const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
+/// The room server (netplay/worker) new installs use; empty in Settings means swapping player codes.
+const DEFAULT_SERVER: &str = "https://sm64-online-rooms.simbojimbo.workers.dev";
+const BAD_ROOM_CODE: &str = "A room code is 8 letters and digits, like K7QX-2M4P.";
 
 const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
 const CARD: Color32 = Color32::from_rgb(0x22, 0x24, 0x2c);
@@ -135,6 +138,14 @@ fn fit_height(ctx: &egui::Context, height: f32) {
 struct Settings {
     name: String,
     port: String,
+    /// The room server's address; empty to swap player codes.
+    server: String,
+}
+
+impl Settings {
+    fn rooms(&self) -> bool {
+        !self.server.trim().is_empty()
+    }
 }
 
 impl Settings {
@@ -143,11 +154,12 @@ impl Settings {
         Settings {
             name: play::player_name(&get("name", crate::default_name())),
             port: get("port", DEFAULT_APP_PORT.to_string()),
+            server: get("server", DEFAULT_SERVER.into()),
         }
     }
 
     fn save(&self, storage: &mut dyn eframe::Storage) {
-        for (key, value) in [("name", &self.name), ("port", &self.port)] {
+        for (key, value) in [("name", &self.name), ("port", &self.port), ("server", &self.server)] {
             storage.set_string(key, value.clone());
         }
     }
@@ -156,12 +168,16 @@ impl Settings {
 /// From the game's thread.
 enum FromGame {
     Event(Event),
+    Knock(String),
+    CodeRejected(String),
     Ended(Result<String, String>),
 }
 
 /// The game's side of the channels: play.rs's Ui.
 struct Window {
     to_app: mpsc::Sender<FromGame>,
+    answers: mpsc::Receiver<bool>,
+    room_codes: mpsc::Receiver<Code>,
     /// The other player's code, as typed.
     codes: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
@@ -180,6 +196,26 @@ impl Ui for Window {
         self.send(FromGame::Event(event));
     }
 
+    fn ask(&mut self, guest: &str) {
+        self.send(FromGame::Knock(guest.into()));
+    }
+
+    fn answer(&mut self) -> Option<bool> {
+        self.answers.try_recv().ok()
+    }
+
+    fn retry_code(&mut self, why: &str) -> Option<Code> {
+        self.send(FromGame::CodeRejected(why.into()));
+        while !self.stopped() {
+            match self.room_codes.recv_timeout(Duration::from_millis(100)) {
+                Ok(code) => return Some(code),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        None
+    }
+
     fn their_code(&mut self) -> Option<String> {
         self.codes.try_recv().ok()
     }
@@ -193,8 +229,13 @@ impl Ui for Window {
 struct Game {
     host: bool,
     from_game: mpsc::Receiver<FromGame>,
+    answers: mpsc::Sender<bool>,
+    room_codes: mpsc::Sender<Code>,
     codes: mpsc::Sender<String>,
     stop: Arc<AtomicBool>,
+    room: Option<Code>,
+    knock: Option<String>,
+    code_rejected: Option<String>,
     /// This app's code, once it has one.
     my_code: Option<PlayerCode>,
     /// The other player's code went to the game, which hasn't said it's wrong.
@@ -207,7 +248,7 @@ struct Game {
 
 struct App {
     settings: Settings,
-    /// The other player's code, as typed.
+    /// The room code to join, or the other player's code, as typed.
     code: String,
     game: Option<Game>,
     log: Vec<String>,
@@ -233,6 +274,18 @@ impl App {
             self.problem = Some("Type your name first.".into());
             return;
         }
+        let rooms = self.settings.rooms();
+        let code = if rooms && !host {
+            match Code::parse(&self.code) {
+                Some(code) => Some(code),
+                None => {
+                    self.problem = Some(BAD_ROOM_CODE.into());
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let Ok(port) = self.settings.port.trim().parse() else {
             self.problem = Some("Check the UDP port in Settings.".into());
             return;
@@ -243,6 +296,8 @@ impl App {
 
         let setup = Setup {
             host,
+            server: rooms.then(|| self.settings.server.trim().to_string()),
+            code,
             name,
             ares_port: 0, // not used with the SummerCart64
             port,
@@ -252,20 +307,29 @@ impl App {
             isv_log: None,
         };
         let (to_app, from_game) = mpsc::channel();
+        let (answers, answers_in) = mpsc::channel();
+        let (room_codes, room_codes_in) = mpsc::channel();
         let (codes, codes_in) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let mut window = Window { to_app, codes: codes_in, stop: stop.clone(), ctx: ctx.clone() };
+        let mut window = Window { to_app, answers: answers_in, room_codes: room_codes_in, codes: codes_in, stop: stop.clone(), ctx: ctx.clone() };
         std::thread::spawn(move || {
             let end = play::play(&setup, &mut window);
             window.send(FromGame::Ended(end));
         });
         self.log.clear();
-        self.code.clear();
+        if !rooms {
+            self.code.clear(); // for the other player's code
+        }
         self.game = Some(Game {
             host,
             from_game,
+            answers,
+            room_codes,
             codes,
             stop,
+            room: None,
+            knock: None,
+            code_rejected: None,
             my_code: None,
             code_sent: false,
             bad_code: None,
@@ -282,6 +346,7 @@ impl App {
         while let Ok(message) = game.from_game.try_recv() {
             match message {
                 FromGame::Event(Event::Log(line)) => lines.push(line),
+                FromGame::Event(Event::Room(code)) => game.room = Some(code),
                 FromGame::Event(Event::Code(code)) => game.my_code = Some(code),
                 FromGame::Event(Event::BadCode(why)) => {
                     lines.push(why.clone());
@@ -293,6 +358,14 @@ impl App {
                     game.playing = Some(name);
                 }
                 FromGame::Event(Event::Status(line)) => game.status = Some(line),
+                FromGame::Knock(name) => {
+                    lines.push(format!("{name} wants to join."));
+                    game.knock = Some(name);
+                }
+                FromGame::CodeRejected(why) => {
+                    lines.push(why.clone());
+                    game.code_rejected = Some(why);
+                }
                 FromGame::Ended(end) => {
                     lines.push(match &end {
                         Ok(why) | Err(why) => why.clone(),
@@ -321,10 +394,28 @@ impl App {
         if solid(ui, "Host a game", RED, Vec2::new(ui.available_width(), 44.0)) {
             self.start(true, ui.ctx());
         }
-        if plain(ui, "Join a game", Vec2::new(ui.available_width(), 44.0)) {
-            self.start(false, ui.ctx());
+        if self.settings.rooms() {
+            ui.add_space(4.0);
+            ui.separator();
+            caption(ui, "OR JOIN WITH A ROOM CODE");
+            ui.horizontal(|ui| {
+                let field = egui::TextEdit::singleline(&mut self.code)
+                    .hint_text("K7QX-2M4P")
+                    .font(TextStyle::Monospace)
+                    .desired_width(ui.available_width() - 100.0)
+                    .margin(FIELD_MARGIN);
+                let field = ui.add(field);
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if plain(ui, "Join", Vec2::new(ui.available_width(), 0.0)) || entered {
+                    self.start(false, ui.ctx());
+                }
+            });
+        } else {
+            if plain(ui, "Join a game", Vec2::new(ui.available_width(), 44.0)) {
+                self.start(false, ui.ctx());
+            }
+            note(ui, "One of you hosts (player 1), the other joins (player 2). Then you swap codes.", MUTED);
         }
-        note(ui, "One of you hosts (player 1), the other joins (player 2). Then you swap codes.", MUTED);
         let ended = self.game.as_ref().and_then(|g| g.ended.as_ref());
         if let Some(why) = self.problem.as_ref().or(ended.and_then(|e| e.as_ref().err())) {
             ui.add_space(4.0);
@@ -343,6 +434,17 @@ impl App {
                 if let Some(status) = &game.status {
                     ui.label(RichText::new(status).small().color(MUTED));
                 }
+            });
+        } else if let (true, Some(code)) = (game.host, game.room) {
+            card(ui, |ui| {
+                caption(ui, "ROOM CODE");
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(code.to_string()).monospace().size(30.0).color(TEXT));
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(code.to_string());
+                    }
+                });
+                note(ui, "Send it to the other player: they join with it.", MUTED);
             });
         } else if let Some(code) = game.my_code {
             card(ui, |ui| {
@@ -385,6 +487,42 @@ impl App {
         } else {
             note(ui, step, MUTED);
         }
+        if let Some(name) = game.knock.clone() {
+            card(ui, |ui| {
+                ui.label(RichText::new(format!("{name} wants to join.")).variation(*b"wght", SEMIBOLD).color(TEXT));
+                ui.horizontal(|ui| {
+                    let half = Vec2::new((ui.available_width() - 8.0) / 2.0, 0.0);
+                    for (accept, clicked) in [(true, solid(ui, "Accept", GREEN, half)), (false, plain(ui, "Decline", half))] {
+                        if clicked {
+                            let _ = game.answers.send(accept);
+                            game.knock = None;
+                        }
+                    }
+                });
+            });
+        }
+        if let Some(why) = game.code_rejected.clone() {
+            card(ui, |ui| {
+                note(ui, why, WARN);
+                ui.horizontal(|ui| {
+                    let field = egui::TextEdit::singleline(&mut self.code)
+                        .hint_text("K7QX-2M4P")
+                        .font(TextStyle::Monospace)
+                        .desired_width(ui.available_width() - 120.0)
+                        .margin(FIELD_MARGIN);
+                    ui.add(field);
+                    if plain(ui, "Try again", Vec2::new(ui.available_width(), 0.0)) {
+                        match Code::parse(&self.code) {
+                            Some(code) => {
+                                let _ = game.room_codes.send(code);
+                                game.code_rejected = None;
+                            }
+                            None => game.code_rejected = Some(BAD_ROOM_CODE.into()),
+                        }
+                    }
+                });
+            });
+        }
         ui.add_space(4.0);
         if plain(ui, "Leave", Vec2::new(120.0, 0.0)) {
             game.stop.store(true, Ordering::Relaxed);
@@ -393,6 +531,8 @@ impl App {
 
     fn settings(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new(RichText::new("Settings").color(MUTED)).show(ui, |ui| {
+            caption(ui, "ROOM SERVER (EMPTY: SWAP PLAYER CODES INSTEAD)");
+            ui.add(egui::TextEdit::singleline(&mut self.settings.server).desired_width(f32::INFINITY).margin(FIELD_MARGIN));
             caption(ui, "UDP PORT");
             ui.add(egui::TextEdit::singleline(&mut self.settings.port).desired_width(120.0).margin(FIELD_MARGIN));
         });

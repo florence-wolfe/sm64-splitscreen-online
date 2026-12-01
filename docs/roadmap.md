@@ -14,8 +14,10 @@
      accepts or declines, nodes anyone can run, apps using several nodes at once.
    - Done: player codes instead of the node, for now (two friends playing, no server to run): each app
      shows its public address (from public STUN servers) as a code, and the players swap codes.
+   - Done: rooms again, on a Cloudflare Worker (`netplay/worker`, a Durable Object per room) instead
+     of the UDP node: short room codes with no address in them, the host accepts. Player codes stay
+     for when the room server can't be reached.
    - Next: packages of the app for Windows, the Steam Deck and the Mac; trying it over the internet.
-     Later, maybe: nodes again, for short room codes, sharing their node lists so apps find new ones.
 2. **USB netplay on hardware** (needs a SummerCart64; Ares doesn't emulate the cartridge's USB): the ROM
    runs on a console and shows "WAITING TO CONNECT"; the USB link isn't tried yet. `src/link_sc64.c`
    (`LINK=sc64`) behind `src/link.h`, sharing the cartridge bus with the game's ROM and audio reads, and

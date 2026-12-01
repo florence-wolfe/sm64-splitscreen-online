@@ -1,11 +1,12 @@
 //! One game from start to end, the same from the command line and the window: link to the console,
-//! meet the other player by swapping codes, play.
+//! meet the other player (in a room on the room server, or by swapping player codes), play.
 
 use crate::console::{Console, Msg};
 use crate::direct;
 use crate::link::Link;
 use crate::sc64::Sc64;
 use crate::net::{Net, Simulation};
+use crate::rooms;
 use crate::session::{self, Game, NET_HELLO, Stream};
 
 const NET_ROLE: u8 = 5; // src/link.h
@@ -30,13 +31,15 @@ pub fn role_message(player: u8, other: &str) -> Msg {
     }
     m
 }
-use sm64_online_proto::PlayerCode;
+use sm64_online_proto::{Code, PlayerCode};
 use std::time::Duration;
 
 /// What the netcode tells the person playing.
 pub enum Event {
     /// A line for the log.
     Log(String),
+    /// The host's room, under this code.
+    Room(Code),
     /// This app's code, to send to the other player (again if it changed).
     Code(PlayerCode),
     /// What was typed as the other player's code won't do (why): ask again.
@@ -50,7 +53,13 @@ pub enum Event {
 /// The command line or the window.
 pub trait Ui {
     fn report(&mut self, event: Event);
-    /// The other player's code as typed, once there is one.
+    /// Host, in a room: someone asks to join.
+    fn ask(&mut self, guest: &str);
+    /// Host, in a room: the answer to the last `ask`, once there is one.
+    fn answer(&mut self) -> Option<bool>;
+    /// Guest, in a room: no such room (`why`); another code to try, or None to give up.
+    fn retry_code(&mut self, why: &str) -> Option<Code>;
+    /// Player codes: the other player's code as typed, once there is one.
     fn their_code(&mut self) -> Option<String>;
     /// The person left: end the game.
     fn stopped(&self) -> bool;
@@ -63,6 +72,10 @@ pub fn log(ui: &mut dyn Ui, line: impl Into<String>) {
 pub struct Setup {
     /// The host plays player 1, the other player player 2.
     pub host: bool,
+    /// The room server, or None to swap player codes.
+    pub server: Option<String>,
+    /// Guest, with a room server: the room to join.
+    pub code: Option<Code>,
     pub name: String,
     pub ares_port: u16,
     pub port: u16,
@@ -129,7 +142,15 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
     log(ui, format!("Console ready (link to the console about {link_ms} ms)."));
 
     let mut net = Net::bind(setup.port, setup.sim).map_err(|e| format!("Can't use UDP port {}: {e}", setup.port))?;
-    let Some(met) = direct::meet(&mut net, setup.port, ui)? else { return Ok("Left.".into()) };
+    let met = match &setup.server {
+        None => direct::meet(&mut net, setup.port, ui)?,
+        Some(server) if setup.host => rooms::host(server, &mut net, setup.port, &setup.name, ui)?,
+        Some(server) => {
+            let code = setup.code.ok_or("Join which room?")?;
+            rooms::join(server, &mut net, setup.port, &setup.name, code, ui)?
+        }
+    };
+    let Some(met) = met else { return Ok("Left.".into()) };
     let game = Game {
         player,
         link_ms,

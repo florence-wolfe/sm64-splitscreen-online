@@ -19,9 +19,10 @@ Not on hardware yet. What works, in Ares:
   on each computer, which links to its console and talks UDP straight to the other app, picking the
   input delay from the ping. An earlier Python version played between a Mac and a Windows desktop on
   a home network.
-- **Player codes** ([netplay/](netplay/README.md), Rust): each app shows a code (its addresses, from
-  public STUN servers); the two players send each other theirs; then the apps connect directly, with
-  no server of ours. The app has a window and a command line. Tested on one Mac so far.
+- **Rooms** ([netplay/](netplay/README.md), Rust and a Cloudflare Worker): the host gets a short room
+  code, the guest types it in, the host accepts, and the apps connect directly. Without the room
+  server, the players swap player codes (each app's addresses, from public STUN servers) instead. The
+  app has a window and a command line. Tested on one Mac so far.
 - **On screen, in the HUD font:** "WAITING TO CONNECT" at power-on, "WAITING FOR PLAYER N" while a
   pass waits for the other console, then "CONNECTED TO NAME" for 3 seconds.
 - **Stand-in for the other console** in non-`NET` builds: player 2 replays player 1's input from 15
@@ -100,8 +101,8 @@ Tools:
 - `tools/compare_sums.py LOG1 LOG2` reports the first tick at which two runs diverge. For lockstep,
   `VIEW=1` and `VIEW=2` runs of the same input must not diverge.
 - `tools/online_test.sh ROM SECONDS OUTDIR [sm64-online option...]` plays a `NET=1` ROM against itself
-  in two Ares instances stacked on the second display, each with its own `sm64-online`; the apps swap
-  codes as players would. `--sim-latency-ms`, `--sim-jitter-ms` and `--sim-loss` simulate the internet.
+  in two Ares instances stacked on the second display, each with its own `sm64-online`: in a room on
+  `ROOM_SERVER=URL`, or swapping player codes without it. `--sim-latency-ms`, `--sim-jitter-ms` and `--sim-loss` simulate the internet.
   Logs go to `OUTDIR/player1` and `OUTDIR/player2`.
 
 Ares saves `--setting` values into its settings file on exit, so the scripts run it with a copy of
@@ -115,12 +116,12 @@ Recorded routes live in `routes/` (`make REPLAY=routes/<name>.log VIEW=1`):
 ## Playing online
 
 With `sm64-online` ([netplay/README.md](netplay/README.md)) on each computer and the `NET=1` ROM:
-`build/net/` for Ares, `build/net-sc64/` for a real console on a SummerCart64. The host plays player 1,
-the other player joins as player 2, then they send each other the codes their apps show.
+`build/net/` for Ares, `build/net-sc64/` for a real console on a SummerCart64. The host plays player 1
+and gets a room code; the other player types it in to join as player 2; the host accepts.
 
 - **Real console:** boot the ROM from the SummerCart64's SD card as usual, with its USB plugged into
-  the computer, then run `sm64-online` for its window, or `sm64-online host --sc64` /
-  `sm64-online join --sc64`. The USB link isn't tried on hardware yet.
+  the computer, then run `sm64-online` for its window, or `sm64-online host --sc64 --server URL` /
+  `sm64-online join CODE --sc64 --server URL`. The USB link isn't tried on hardware yet.
 - **Ares** (for tests, from the command line): start Ares with
   `--setting DebugServer/Enabled=true --setting DebugServer/Port=9123 --setting Input/Defocus=Allow`
   first (by default Ares pauses the game while it's in the background, as it is while the code is
@@ -149,9 +150,9 @@ has every address and how it was found.
 - `src/net.c` is the lockstep: connecting, delaying and exchanging inputs, comparing state hashes.
   It talks to the other console through `src/link.h`; `src/link_ares.c` is the Ares mailbox at
   `0x80270000`; `src/link_sc64.c` (`LINK=sc64`) is USB through a SummerCart64. `src/notice.c` draws the notices in the HUD font.
-- `netplay/` is the computer's side, in Rust (see its README): the `sm64-online` app (player codes, the
-  console link through Ares's debug server or a SummerCart64, UDP hole punching, the input delay, a
-  reliable ordered stream of the consoles' messages) and a rendezvous node, unused for now.
+- `netplay/` is the computer's side (see its README): the `sm64-online` app in Rust (rooms and player
+  codes, the console link through Ares's debug server or a SummerCart64, UDP hole punching, the input
+  delay, a reliable ordered stream of the consoles' messages) and the room server, a Cloudflare Worker.
   `tools/online_test.sh` plays a game on one computer.
 - `src/checksum.c`, `src/perf.c`, `src/render_check.c` and `src/isviewer.c` are the test output;
   `src/autoplay.c` the scripted input.

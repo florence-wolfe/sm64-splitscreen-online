@@ -2,7 +2,8 @@
 # Plays a lockstep game as two players would: a NET=1 ROM in two Ares instances stacked on the second
 # display, and an sm64-online for each (player 1 hosts, player 2 joins). The apps swap codes as the
 # players would: this script reads each app's code from its output and types it into the other app.
-# Everything runs on this computer. Logs go to OUTDIR/player1 and OUTDIR/player2 (ares.log, app.log);
+# With ROOM_SERVER=URL they meet in a room there instead (the host accepting the first guest), for
+# example a local one from `npx wrangler dev` in netplay/worker. Everything else runs on this computer. Logs go to OUTDIR/player1 and OUTDIR/player2 (ares.log, app.log);
 # compare the ares.logs with tools/compare_sums.py. STOP_AT_TICK and SHOT_AT_TICKS apply to both
 # instances (see tools/run_ares.sh). Build the apps first: cargo build --release in netplay/.
 # usage: tools/online_test.sh ROM SECONDS OUTDIR [sm64-online option...]
@@ -24,32 +25,55 @@ ARES_SETTINGS="$debug=9302" ARES_WINDOW_SLOT=1 "$tools/run_ares.sh" "$rom" "$sec
 run2=$!
 trap 'kill $run1 $run2 2>/dev/null || true' EXIT
 
-# Each app reads the other's code from a pipe, held open here so it doesn't see the pipe end.
-rm -f "$out/player1/in" "$out/player2/in"
-mkfifo "$out/player1/in" "$out/player2/in"
-"$bin/sm64-online" host --name Host --ares-port 9301 --port 46401 "$@" < "$out/player1/in" > "$out/player1/app.log" 2>&1 &
-app1=$!
-"$bin/sm64-online" join --name Guest --ares-port 9302 --port 46402 "$@" < "$out/player2/in" > "$out/player2/app.log" 2>&1 &
-app2=$!
-trap 'kill $run1 $run2 $app1 $app2 2>/dev/null || true' EXIT
-exec 3> "$out/player1/in" 4> "$out/player2/in"
-
-code_of() { sed -n 's/^Your code: \([0-9A-Z-]*\).*/\1/p' "$out/$1/app.log" | tail -1; }
-code1=
-code2=
-for _ in $(seq 600); do
-    code1=$(code_of player1)
-    code2=$(code_of player2)
-    [[ -n $code1 && -n $code2 ]] && break
-    for i in 1 2; do
-        app=app$i
-        kill -0 ${!app} 2>/dev/null || { echo "online_test.sh: player$i: $(tail -1 "$out/player$i/app.log")" >&2; exit 1; }
+# Waits for a line "PREFIX CODE" in each named player's app.log and prints the codes.
+codes() {
+    local prefix=$1 found code missing p
+    shift
+    for _ in $(seq 600); do
+        found=()
+        missing=0
+        for p in "$@"; do
+            code=$(sed -n "s/^$prefix \([0-9A-Z-]*\).*/\1/p" "$out/$p/app.log" | tail -1)
+            [[ -z $code ]] && missing=1
+            found+=("$code")
+        done
+        (( missing == 0 )) && { echo "${found[@]}"; return; }
+        for i in 1 2; do
+            app=app$i
+            [[ -n ${!app:-} ]] && ! kill -0 ${!app} 2>/dev/null && { echo "online_test.sh: player$i: $(tail -1 "$out/player$i/app.log")" >&2; exit 1; }
+        done
+        sleep 0.1
     done
-    sleep 0.1
-done
-[[ -n $code1 && -n $code2 ]] || { echo "online_test.sh: no codes" >&2; exit 1; }
-echo "$code2" >&3
-echo "$code1" >&4
+    echo "online_test.sh: no codes" >&2
+    exit 1
+}
+
+host=(--name Host --ares-port 9301 --port 46401)
+guest=(--name Guest --ares-port 9302 --port 46402)
+app1= app2=
+if [[ -n ${ROOM_SERVER:-} ]]; then
+    "$bin/sm64-online" host --server "$ROOM_SERVER" --yes "${host[@]}" "$@" > "$out/player1/app.log" 2>&1 &
+    app1=$!
+    trap 'kill $run1 $run2 $app1 2>/dev/null || true' EXIT
+    room=$(codes "Room code:" player1)
+    "$bin/sm64-online" join "$room" --server "$ROOM_SERVER" "${guest[@]}" "$@" > "$out/player2/app.log" 2>&1 &
+    app2=$!
+    trap 'kill $run1 $run2 $app1 $app2 2>/dev/null || true' EXIT
+else
+    # Each app reads the other's code from a pipe, held open here so it doesn't see the pipe end.
+    rm -f "$out/player1/in" "$out/player2/in"
+    mkfifo "$out/player1/in" "$out/player2/in"
+    "$bin/sm64-online" host "${host[@]}" "$@" < "$out/player1/in" > "$out/player1/app.log" 2>&1 &
+    app1=$!
+    "$bin/sm64-online" join "${guest[@]}" "$@" < "$out/player2/in" > "$out/player2/app.log" 2>&1 &
+    app2=$!
+    trap 'kill $run1 $run2 $app1 $app2 2>/dev/null || true' EXIT
+    exec 3> "$out/player1/in" 4> "$out/player2/in"
+    both=$(codes "Your code:" player1 player2)
+    read -r code1 code2 <<< "$both"
+    echo "$code2" >&3
+    echo "$code1" >&4
+fi
 
 # Until both runs end. An app that fails while its Ares still runs leaves the consoles waiting for
 # each other, so stop there. One whose Ares reached STOP_AT_TICK and closed exits with an error too.

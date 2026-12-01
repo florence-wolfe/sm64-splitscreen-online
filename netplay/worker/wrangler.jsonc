@@ -1,0 +1,11 @@
+// The room server (src/index.ts). `npx wrangler dev` runs it locally, `npx wrangler deploy` publishes it.
+{
+  "name": "sm64-online-rooms",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-06-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  // The free plan has only SQLite-backed Durable Objects.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

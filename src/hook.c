@@ -11,10 +11,11 @@
 #include "title.h"
 #include "view.h"
 
-/* Milestone 1 test: player 2 replays player 1's input from this many game-loop passes ago. */
+/* Milestone 1 test, without NET or LOCAL: player 2 replays player 1's input from this many game-loop
+ * passes ago. */
 #define MIRROR_DELAY_FRAMES 15
 
-#ifndef NET
+#if !defined(NET) && !defined(LOCAL)
 static OSContPad history[MIRROR_DELAY_FRAMES];
 static unsigned int head;
 #endif
@@ -61,7 +62,7 @@ void hook_controller_read(OSContPad *pads) {
     gControllers[0].controllerData = &pads[0];
     gControllers[1].controllerData = &pads[1];
 
-#ifndef NET
+#if !defined(NET) && !defined(LOCAL)
     pads[1] = history[head];
     history[head] = pads[0];
     head = (head + 1) % MIRROR_DELAY_FRAMES;

@@ -26,10 +26,13 @@ ROOM_FIX ?= 1
 # (src/link_ares.c) or LINK=sc64 (src/link_sc64.c, USB on a SummerCart64).
 NET ?= 0
 LINK ?= ares
+# LOCAL=1 (not with NET=1) leaves out the player 2 mirror: player 2 plays from controller 2, as in
+# Kaze's hack, for trying things on one console or in one Ares.
+LOCAL ?= 0
 # Net builds take vanilla's HUD font (its D) from Super Mario 64 (USA) (tools/patch_rom.py).
 VANILLA ?= vanilla.z64
 VANILLA_FONT_ROM := 0x7E0000
-BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net$(if $(filter sc64,$(LINK)),-sc64))$(if $(VIEW),/view$(VIEW))
+BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net$(if $(filter sc64,$(LINK)),-sc64))$(if $(filter 1,$(LOCAL)),/local)$(if $(VIEW),/view$(VIEW))
 OUT := $(BUILD_DIR)/sm64-splitscreen-online.z64
 
 CC      := mips64-elf-gcc
@@ -87,6 +90,13 @@ CFLAGS += -DLINK_SC64
 else ifneq ($(LINK),ares)
 $(error LINK must be ares or sc64)
 endif
+endif
+
+ifeq ($(LOCAL),1)
+ifeq ($(NET),1)
+$(error LOCAL=1 is for playing without the network, so leave NET out)
+endif
+CFLAGS += -DLOCAL
 endif
 
 ifeq ($(AUTOPLAY),1)

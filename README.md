@@ -81,6 +81,8 @@ library, because our code runs inside a libultra game. Other options:
   crash screen asks to send it to Flo.
   `LINK=sc64` builds it for a real console on a SummerCart64 (`.../net-sc64/`), linked over USB to
   `sm64-online --sc64`; not tried on hardware yet.
+- `LOCAL=1` plays on one console or in one Ares, without the network or the 15-pass mirror: player 2
+  plays from controller 2, as in Kaze's hack (`.../local/`, with `VIEW=` too).
 - `FIXED_TICKS=0` keeps Kaze's real-time logic scheduling, for comparison (`.../realtime/`).
 - `EXTRA_CFLAGS=...` for one-off diagnostics (rebuild from clean): `-DPERF_DETAIL_FROM=N
   -DPERF_DETAIL_TO=M` prints one line per pass in that range, `-DCHECKSUM_DUMP_TICK=N` dumps both

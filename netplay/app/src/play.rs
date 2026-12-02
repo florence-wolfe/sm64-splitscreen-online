@@ -11,7 +11,8 @@ use crate::session::{self, Game, NET_HELLO, Stream};
 
 const NET_ROLE: u8 = 5; // src/link.h
 const NET_ROLE_NAME: usize = 2;
-const NET_PROTOCOL: u32 = 3; // src/net.c
+const NET_ROLE_OWN_NAME: usize = 8;
+const NET_PROTOCOL: u32 = 4; // src/net.c
 /// Characters of a player's name the other console shows.
 pub const NAME_MAX: usize = 6;
 
@@ -20,14 +21,16 @@ pub fn player_name(text: &str) -> String {
     text.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(NAME_MAX).collect()
 }
 
-/// Tells the console which player it plays, and the other player's name, in upper case (the HUD font
-/// has no lower case).
-pub fn role_message(player: u8, other: &str) -> Msg {
+/// Tells the console which player it plays, the other player's name and its own player's, in upper
+/// case (the HUD font has no lower case).
+pub fn role_message(player: u8, own: &str, other: &str) -> Msg {
     let mut m = [0u8; 16];
     m[0] = NET_ROLE;
     m[1] = player;
-    for (to, c) in m[NET_ROLE_NAME..NET_ROLE_NAME + NAME_MAX].iter_mut().zip(player_name(other).bytes()) {
-        *to = c.to_ascii_uppercase();
+    for (at, name) in [(NET_ROLE_NAME, other), (NET_ROLE_OWN_NAME, own)] {
+        for (to, c) in m[at..at + NAME_MAX].iter_mut().zip(player_name(name).bytes()) {
+            *to = c.to_ascii_uppercase();
+        }
     }
     m
 }
@@ -168,11 +171,12 @@ mod tests {
 
     #[test]
     fn role_names_fit_the_console() {
-        let m = role_message(1, "Zoë-Q (laptop)");
+        let m = role_message(1, "Flo", "Zoë-Q (laptop)");
         assert_eq!((m[0], m[1]), (NET_ROLE, 1));
         // What the console can't show is dropped, then the first 6 characters, upper case.
         assert_eq!(&m[NET_ROLE_NAME..NET_ROLE_NAME + 6], b"ZOQ LA");
-        assert_eq!(&role_message(0, "Flo")[NET_ROLE_NAME..NET_ROLE_NAME + 6], b"FLO\0\0\0");
+        assert_eq!(&m[NET_ROLE_OWN_NAME..NET_ROLE_OWN_NAME + 6], b"FLO\0\0\0");
+        assert_eq!(&m[NET_ROLE_OWN_NAME + 6..], [0, 0]);
     }
 
     #[test]

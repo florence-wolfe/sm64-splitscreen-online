@@ -87,7 +87,8 @@ this way, all on one computer (in a room with `ROOM_SERVER=URL`, by player codes
    get through opens a path through both routers (UDP hole punching). Every peer packet carries the
    session, so stray packets are ignored.
 4. The host's app picks the input delay from the ping: the fewest 33 ms passes that cover the one-way
-   trip and both console links.
+   trip (from the 90th-percentile ping of the first 25, so one stray slow ping doesn't set it) and both
+   console links.
 5. Each peer packet carries every console message the other side hasn't acknowledged, so a lost packet
    is made up by the next one.
 

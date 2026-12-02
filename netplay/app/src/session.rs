@@ -81,11 +81,18 @@ impl Stream {
     }
 }
 
-/// The fewest passes that cover the one-way trip (half the slowest ping, both console links and a
-/// margin), and that one-way time in seconds.
+/// The share of pings the input delay covers: a stray slow ping (the first game between a console
+/// and Ares saw 447 ms among pings of a few) costs a stutter, not a quarter second of lag all game.
+const DELAY_COVERS: f64 = 0.9;
+
+/// The fewest passes that cover the one-way trip (half the DELAY_COVERS-percentile ping, both console
+/// links and a margin), and that one-way time in seconds.
 fn choose_delay(rtts: &[f64], local_link_ms: u16, peer_link_ms: u16) -> (u32, f64) {
-    let slowest = rtts.iter().copied().fold(0.0, f64::max);
-    let one_way = slowest / 2.0 + f64::from(local_link_ms + peer_link_ms) / 1000.0 + MARGIN;
+    let mut sorted = rtts.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let index = ((sorted.len() as f64 * DELAY_COVERS).ceil() as usize).clamp(1, sorted.len().max(1)) - 1;
+    let ping = sorted.get(index).copied().unwrap_or(0.0);
+    let one_way = ping / 2.0 + f64::from(local_link_ms + peer_link_ms) / 1000.0 + MARGIN;
     ((one_way / PASS).ceil().clamp(1.0, f64::from(MAX_DELAY)) as u32, one_way)
 }
 
@@ -236,7 +243,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
                     }
                     if peer_name.is_none() {
                         ui.report(Event::Playing(their_name.clone()));
-                        console.send(role_message(player, &their_name));
+                        console.send(role_message(player, &name, &their_name));
                         peer_name = Some(their_name);
                     }
                     peer_heard_us |= heard;
@@ -360,5 +367,17 @@ mod tests {
         // Never below 1 or above MAX_DELAY.
         assert_eq!(choose_delay(&[0.0], 0, 0).0, 1);
         assert_eq!(choose_delay(&[5.0], 0, 0).0, MAX_DELAY);
+    }
+
+    #[test]
+    fn a_stray_slow_ping_doesnt_set_the_delay() {
+        // The first console-to-Ares game: 24 pings of a few ms and one of 447 ms chose the maximum.
+        let mut rtts = vec![0.003; 24];
+        rtts.insert(0, 0.447);
+        assert_eq!(choose_delay(&rtts, 2, 8).0, 1);
+        // A slow connection is still slow: most pings decide.
+        let mut slow = vec![0.200; 23];
+        slow.extend([0.010, 0.010]);
+        assert_eq!(choose_delay(&slow, 2, 2).0, 4);
     }
 }

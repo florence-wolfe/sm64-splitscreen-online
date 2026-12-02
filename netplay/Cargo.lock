@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "sm64-online"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "getrandom 0.4.3",
@@ -2816,14 +2816,14 @@ dependencies = [
 
 [[package]]
 name = "sm64-online-node"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sm64-online-proto",
 ]
 
 [[package]]
 name = "sm64-online-proto"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "smallvec"

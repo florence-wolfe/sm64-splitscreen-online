@@ -20,11 +20,17 @@ const PID: u16 = 0x6014;
 const USB_TYPE: u8 = b'N';
 /// Most messages in one packet to the console (src/link_sc64.c's RX_MAX).
 const MAX_PER_PACKET: usize = 64;
-/// Config option ISV_ADDRESS: where the console's IS-Viewer buffer is, from the ROM's base.
+/// Config option ROM_WRITE_ENABLE: lets the console write the cartridge's memory, which its IS-Viewer
+/// log needs (the cartridge reads the text from there; sc64deployer turns both on together).
+const CONFIG_ROM_WRITE_ENABLE: u32 = 1;
+/// Config option ISV_ADDRESS: where the console's IS-Viewer buffer is, from the ROM's base (0: off).
 const CONFIG_ISV_ADDRESS: u32 = 4;
 const ISV_OFFSET: u32 = 0x03FF_0000;
 const RESET_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Tries at resetting the link and identifying the cartridge: the first sometimes gets no answer (the
+/// first console-to-Ares game), and the next does.
+const OPEN_ATTEMPTS: u32 = 3;
 
 /// A packet from the cartridge.
 #[derive(Debug, PartialEq)]
@@ -101,7 +107,8 @@ fn io(e: impl std::fmt::Display) -> String {
 }
 
 impl Sc64 {
-    /// Opens the cartridge's port, resets the USB link, and turns on IS-Viewer forwarding.
+    /// Opens the cartridge's port, resets the USB link, and turns IS-Viewer forwarding (with the ROM write
+    /// it needs) on if there's a log for it, off if not.
     pub fn open(isv: Option<Box<dyn Write + Send>>) -> Result<Sc64, String> {
         let name = find()?;
         let port = serialport::new(&name, 115_200).timeout(Duration::from_millis(1)).open().map_err(|e| format!("Can't open {name}: {e}"))?;
@@ -119,12 +126,21 @@ impl Sc64 {
             round_trip_total: Duration::ZERO,
             last_round_trip: Duration::ZERO,
         };
-        sc64.reset()?;
-        let id = sc64.command(b'v', 0, 0, &[])?;
+        let mut attempt = 1;
+        let id = loop {
+            let answer = sc64.reset().and_then(|()| sc64.command(b'v', 0, 0, &[]));
+            match answer {
+                Ok(id) => break id,
+                Err(_) if attempt < OPEN_ATTEMPTS => attempt += 1,
+                Err(e) => return Err(e),
+            }
+        };
         if id != b"SCv2" {
             return Err(format!("{name} answers as {id:?}, not a SummerCart64 v2"));
         }
-        sc64.command(b'C', CONFIG_ISV_ADDRESS, ISV_OFFSET, &[])?;
+        let logging = sc64.isv.is_some();
+        sc64.command(b'C', CONFIG_ROM_WRITE_ENABLE, u32::from(logging), &[])?;
+        sc64.command(b'C', CONFIG_ISV_ADDRESS, if logging { ISV_OFFSET } else { 0 }, &[])?;
         Ok(sc64)
     }
 
@@ -222,10 +238,12 @@ impl Sc64 {
     }
 
     fn isv_text(&mut self, text: &[u8]) {
+        // The console pads its messages to whole words with NULs (src/isviewer.c).
+        let text: Vec<u8> = text.iter().copied().filter(|&b| b != 0).collect();
         if let Some(log) = &mut self.isv {
-            let _ = log.write_all(text);
+            let _ = log.write_all(&text);
         }
-        self.isv_partial.extend_from_slice(text);
+        self.isv_partial.extend_from_slice(&text);
         while let Some(end) = self.isv_partial.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = self.isv_partial.drain(..=end).collect();
             let line = String::from_utf8_lossy(&line).trim_end().to_string();

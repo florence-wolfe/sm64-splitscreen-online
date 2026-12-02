@@ -21,6 +21,7 @@ extern u32 net_local_player;
 #define VIEW_PLAYER LOCAL_PLAYER
 #endif
 
-/* Call right before and right after render_game. Do nothing in split-screen builds. */
+/* Call right before and right after render_game: they point gCamera at the camera of the view being
+ * drawn (the local one, or in split screen the half drawn this pass) and put the logic's back. */
 void view_before_render(void);
 void view_after_render(void);

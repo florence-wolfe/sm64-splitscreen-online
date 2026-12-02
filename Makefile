@@ -2,9 +2,10 @@
 # the hook runs inside a libultra game.
 
 # Memory layout, shared by the loader, the linker scripts and the patcher (see docs/hack-notes.md).
-BLOB_RAM   := 0x80260000
-BLOB_ROM   := 0x7D0000
-BLOB_SIZE  := 0x10000
+# The blob ends where the Ares link's mailbox starts (src/link_ares.c); ROM from 0x7C8000 is free.
+BLOB_RAM   := 0x80258000
+BLOB_ROM   := 0x7C8000
+BLOB_SIZE  := 0x18000
 LOADER_RAM := 0x80153C98
 LOADER_MAX := 0x48
 
@@ -67,6 +68,20 @@ ifeq ($(ROOM_FIX),0)
 PATCH_FLAGS += --no-room-fix
 endif
 
+# NET=1 and LOCAL=1 builds have NPC dialogs and signs (src/vanilla.c), with the vanilla NPC code they
+# need (vanilla/transplant.bin, made by tools/kaze_audit/transplant.py); VANILLA_DIALOGS=0 keeps Kaze's.
+VANILLA_DIALOGS ?= 1
+VANILLA_TRANSPLANT_RAM := 0x80271000
+VANILLA_TRANSPLANT_ROM := 0x7F0000
+VANILLA_TRANSPLANT_SIZE := 0x10000
+ifneq ($(filter 1,$(NET) $(LOCAL)),)
+ifeq ($(VANILLA_DIALOGS),1)
+PATCH_FLAGS += --vanilla-dialogs --transplant vanilla/transplant
+CFLAGS += -DVANILLA_TRANSPLANT -DVANILLA_TRANSPLANT_RAM=$(VANILLA_TRANSPLANT_RAM) \
+	-DVANILLA_TRANSPLANT_ROM=$(VANILLA_TRANSPLANT_ROM) -DVANILLA_TRANSPLANT_SIZE=$(VANILLA_TRANSPLANT_SIZE)
+endif
+endif
+
 ifneq ($(VIEW),)
 ifeq ($(filter 1 2,$(VIEW)),)
 $(error VIEW must be 1 or 2)
@@ -83,7 +98,7 @@ ifeq ($(FIXED_TICKS),0)
 $(error NET=1 needs fixed ticks)
 endif
 CFLAGS += -DNET -DMODES -DVANILLA_FONT_ROM=$(VANILLA_FONT_ROM)
-PATCH_FLAGS += --single-view --credit --notices --modes --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
+PATCH_FLAGS += --single-view --credit --notices --modes --vanilla-gameplay --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
 VANILLA_INPUTS := $(VANILLA)
 ifeq ($(LINK),sc64)
 CFLAGS += -DLINK_SC64
@@ -98,7 +113,7 @@ $(error LOCAL=1 is for playing without the network, so leave NET out)
 endif
 # Game modes (src/modes.c) draw their text with src/notice.c, as net builds do.
 CFLAGS += -DLOCAL -DMODES -DVANILLA_FONT_ROM=$(VANILLA_FONT_ROM)
-PATCH_FLAGS += --credit --notices --modes --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
+PATCH_FLAGS += --credit --notices --modes --vanilla-gameplay --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
 VANILLA_INPUTS := $(VANILLA)
 endif
 

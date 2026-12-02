@@ -1,5 +1,5 @@
 /* Text on screen in the game's HUD font (src/notice.c): notices in NET=1 builds, and game modes' lines
- * (src/modes.c). Text is upper case; the font also has digits, ' " , - ! ? & . and :. */
+ * (src/modes.c). Text is upper case; the font also has digits, ' " , - ! ? & . : < and >. */
 #pragma once
 
 #include "hack.h"

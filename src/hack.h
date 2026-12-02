@@ -115,6 +115,12 @@ extern s16 gCurrLevelNum;
 extern s16 gCurrActNum;
 /* Set before a level change, lvl_set_current_level skips the act select. */
 extern u8 sWarpCheckpointActive;
+/* Read when a course's objects load, as the castle's paintings leave them: TTC's speed (0 slow, 1 fast,
+ * 2 random, 3 stopped) and the height Mario entered WDW's painting at, which sets its water. */
+extern s16 gTTCSpeedSetting;
+extern f32 gPaintingMarioYEntry;
+/* Set while the save has never been in the castle: the castle grounds' bridge Lakitu then appears. */
+extern s8 gNeverEnteredCastle;
 extern s16 sDelayedWarpOp;
 u16 random_u16(void);
 /* Vanilla's layout: 4 files of 2 copies of 0x38 bytes, then the menu data. */

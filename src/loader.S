@@ -18,10 +18,12 @@ loader:
     jal   dma_read
     li    $a2, BLOB_ROM + BLOB_SIZE
 
-    /* dma_read only invalidates the data cache; stale instruction-cache lines must go too. */
-    li    $a0, BLOB_RAM
-    jal   osInvalICache
+    /* dma_read only invalidates the data cache; stale instruction-cache lines must go too. BLOB_SIZE
+     * takes two instructions, so it goes first; the cave has room for 18 in all. */
     li    $a1, BLOB_SIZE
+    lui   $a0, %hi(BLOB_RAM)
+    jal   osInvalICache
+    addiu $a0, $a0, %lo(BLOB_RAM)
 
     lw    $ra, 0x14($sp)
     jr    $ra

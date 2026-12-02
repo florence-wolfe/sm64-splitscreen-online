@@ -94,7 +94,10 @@ library, because our code runs inside a libultra game. Other options:
   (`renderwrite` lines; there should be none). `-DMODES_TEST` with `AUTOPLAY=1` and `LOCAL=1` (or
   `NET=1`) clicks HORSE on the file select screen and plays a scripted game through every rule
   (`src/modes.c`, `src/autoplay.c`); add `-DMODES_TEST_SLOW` to leave each message up its full time,
-  for screenshots.
+  for screenshots. `-DMODES_TEST -DMODES_TEST_CHOICES` instead works the pick screen with the stick and
+  goes through the choices: 100 coins then another star, an act, TTC's clock, WDW's water, DDD's sub,
+  every star outside the main courses, Lakitu Skip and a Bowser course to the pipe, logging what each
+  course has (`horse test:` lines).
 
 ## Testing
 
@@ -156,10 +159,24 @@ M-A-R-I-O; five letters lose.
    it (B); once either accepts, it's the warm-up star, and if both veto, another comes up. Mario runs
    it, then Luigi; the faster sets the first star (a coin toss on a tie, or if neither gets it). No
    letters.
-2. Each round the setter picks a course (up and down) and star (left and right) and runs it first; the
-   other player then runs the same star to match the time.
-3. Before every run the runner presses A when ready; the ready check shows the star and, for the
-   second run, the time to beat.
+2. Each round the setter picks a star and runs it first; the other player then runs the same star to
+   match the time. On the pick screen the stick moves up and down between rows and changes the one
+   between `< >` with left and right:
+   - **Course**: the 15 courses, then BITDW, BITFS, BITS, PSS, COTMC, TOTWC, VCUTM, WMOTR, SA and
+     CASTLE.
+   - **Star**: a course's six stars and 100 coins; the red coins (and in the Bowser courses the
+     **route** to the pipe, without the star); PSS's box and its under-21-seconds star; in the castle
+     Toads 1-3, MIPS 1 and 2, and the **Lakitu Skip** route.
+   - **Then star** (100 coins only): another star to get after the 100-coin star, which doesn't leave
+     the course; the run ends with the second. Grabbing the second first fails, as it leaves the course.
+   - **Level as star**: the act the course loads as, by default the star's own (act 1 for 100 coins):
+     WF as star 1 for star 3, without the bird, the cannon's Bob-omb and the fortress.
+   - **Clock** (TTC: slow, fast, random or stopped, by default stopped), **water** (WDW: low, middle or
+     high, by default low) and **sub** (DDD: whether Bowser's sub is there, by default yes): what
+     entering through the castle's painting would have set, and DDD's sub until Bowser in the Fire Sea
+     is beaten.
+3. Before every run the runner presses A when ready; the ready check shows the star, the choices that
+   aren't the star's usual ones and, for the second run, the time to beat.
 
 | The setter's run | The other player's run | Letter | Sets the next star |
 |---|---|---|---|
@@ -170,7 +187,12 @@ M-A-R-I-O; five letters lose.
 
 A run starts when the course has loaded (no act select, no course intro) and ends when the runner grabs
 a star or dies. Grabbing a different star, Exit Course from the pause menu, or leaving the course
-fails. HORSE plays on a save of its own, in file A's place in memory only (never written to the
+fails. The Bowser and secret courses start as entered from the castle. Toad's and MIPS's stars start at
+the nearest door (the basement's for Toad 1 and MIPS, upstairs for Toads 2 and 3), with 50 stars and
+the doors they open in the save (and MIPS's first star for his second). Routes end as the runner
+enters the pipe, or opens the castle's front door: Lakitu Skip starts in the castle grounds as on a new
+file, with the bridge's Lakitu, from the intro's pipe (without Peach's letter and the flight over the
+grounds), and its time starts once Mario can move. HORSE plays on a save of its own, in file A's place in memory only (never written to the
 cartridge): no stars, every cap switch pressed. So every star can be played, and two consoles start
 alike whatever their own saves hold. Every run starts from it with full health, and a round's two runs
 start from the same random seed. While one player runs, the other is taken out of the level, and both

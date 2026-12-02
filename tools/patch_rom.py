@@ -5,6 +5,7 @@ Every patch checks the bytes it replaces first, so a different base ROM fails in
 broken ROM. Addresses are documented in docs/hack-notes.md.
 """
 import argparse
+import json
 import struct
 import sys
 import zlib
@@ -132,6 +133,71 @@ FIXED_TICK_WORD_PATCHES = (
     (0x801565FC, 0x11E00009, 0x00000000, "camera block: nop"),
 )
 
+# (address, original word, new word, why): Kaze's gameplay changes undone, for vanilla play with two players.
+VANILLA_GAMEPLAY_WORD_PATCHES = (
+    # act_walking: with the stick held back below speed 10 (and above 0), Kaze's walk faces the stick at
+    # once (0x8016C1A0-0x8016C1C8). Vanilla turns 0x800 a tick (a semicircle) until speed 16, where it
+    # skids round; turning on the spot at low speed walks Mario off ledges slowly enough to grab them.
+    (0x8016C198, 0x4502000F, 0x5000000F, "act_walking: bc1fl -> beql zero, zero: no turn on the spot"),
+    # mario_update_windy_ground: standing in wind pushes 3.2 + gGlobalTimer % 4 (Kaze: % 8, for his 60 Hz
+    # loop; with fixed ticks the timer counts ticks, as vanilla's does).
+    (0x8015E940, 0x33190007, 0x33190003, "mario_update_windy_ground: andi t9, t8, 3"),
+    # update_mario_geometry_inputs: vanilla finds the ceiling from the floor's height, Kaze from Mario's.
+    (0x8015D204, 0x8E050040, 0x8E050070, "update_mario_geometry_inputs: ceiling from m->floorHeight"),
+    # perform_air_quarter_step: Kaze doesn't land Mario while he rises with a platform under him
+    # (gMarioObject->platform); vanilla lands him whenever his next position is at or below the floor.
+    (0x8015F0A0, 0x51800012, 0x54000012, "perform_air_quarter_step: beql t4, zero -> bnel zero, zero"),
+)
+
+# (address, original word, new word, why): Kaze's render-mode tables (renderModeTable_1Cycle at 0x80215E80,
+# _2Cycle at 0x80215EC0) drop IM_RD (0x40) from the z-buffered opaque layers, so edge pixels can't blend
+# with what is behind them and come out jagged. Vanilla's modes put it back.
+VANILLA_RENDER_WORD_PATCHES = (
+    (0x80215EA4, 0x00442038, 0x00442078, "1-cycle LAYER_OPAQUE: G_RM_AA_ZB_OPA_SURF"),
+    (0x80215EA8, 0x00442D18, 0x00442D58, "1-cycle LAYER_OPAQUE_DECAL: G_RM_AA_ZB_OPA_DECAL"),
+    (0x80215EAC, 0x00442438, 0x00442478, "1-cycle LAYER_OPAQUE_INTER: G_RM_AA_ZB_OPA_INTER"),
+    (0x80215EE4, 0x00112038, 0x00112078, "2-cycle LAYER_OPAQUE: G_RM_AA_ZB_OPA_SURF2"),
+    (0x80215EE8, 0x00112D18, 0x00112D58, "2-cycle LAYER_OPAQUE_DECAL: G_RM_AA_ZB_OPA_DECAL2"),
+    (0x80215EEC, 0x00112438, 0x00112478, "2-cycle LAYER_OPAQUE_INTER: G_RM_AA_ZB_OPA_INTER2"),
+)
+
+# (call site, original target, blob function): src/vanilla.c.
+VANILLA_GAMEPLAY_CALL_HOOKS = (
+    # execute_mario_action's call to mario_process_interactions: the player's hurtbox bit first.
+    (0x8015DBAC, 0x8015A71C, "vanilla_process_interactions"),
+)
+
+# (function address, its first two words, blob function): src/vanilla.c.
+VANILLA_GAMEPLAY_FUNCTION_REPLACEMENTS = (
+    (0x8015B800, (0x27BDFF88, 0xAFBF0034), "vanilla_resolve_and_return_wall_collisions"),
+    # act_sleeping: Kaze dropped the snoring and the music lowering.
+    (0x8016824C, (0x27BDFFE0, 0xAFBF001C), "vanilla_act_sleeping"),
+    # The new-file intro's warp pipe, one per player (both players' intros spawn one).
+    (0x80162B38, (0x27BDFFD0, 0xAFBF002C), "vanilla_intro_cutscene_peach_lakitu_scene"),
+    (0x80162BD0, (0x3C0E8022, 0x8DCE35C0), "vanilla_intro_cutscene_raise_pipe"),
+    (0x80162DA8, (0x27BDFFE0, 0xAFBF001C), "vanilla_intro_cutscene_lower_pipe"),
+    # Hurtboxes: a "delay invincibility" bit per player, and the damage check Kaze dropped.
+    (0x801C0F34, (0x27BDFFD0, 0xAFBF0014), "vanilla_detect_object_hurtbox_overlap"),
+    (0x801585A0, (0x27BDFFD8, 0xAFBF001C), "vanilla_take_damage_and_knock_back"),
+)
+
+# (function address, its first two words, blob function): NPC dialogs and signs (src/vanilla.c). Kaze also
+# changed NPCs to do without them (Koopa the Quick raced at once, the cannon Bob-omb opened the cannon as
+# Mario passed); their vanilla code comes with --transplant.
+VANILLA_DIALOG_FUNCTION_REPLACEMENTS = (
+    # Kaze's stubs: ready to speak (return 1), "speaking" (return 2), and both object dialogs (YES).
+    (0x8015FF30, (0xAFA40000, 0x03E00008), "vanilla_mario_ready_to_speak"),
+    (0x8015FF3C, (0xAFA40000, 0x03E00008), "vanilla_set_mario_npc_dialog"),
+    (0x801A39E8, (0xAFA40000, 0xAFA50004), "vanilla_cur_obj_update_dialog"),
+    (0x801A3A00, (0xAFA40000, 0xAFA50004), "vanilla_cur_obj_update_dialog_with_cutscene"),
+    # Kaze's runs the dialog camera cutscene on every player's camera.
+    (0x801906EC, (0x27BDFFB8, 0x3C028021), "vanilla_cutscene_object_with_dialog"),
+    # Signs: vanilla's reading without the camera cutscene and the time stop (Kaze's could never run).
+    (0x8016035C, (0x27BDFFE0, 0xAFBF001C), "vanilla_act_reading_sign"),
+    # King Bob-omb's first action without its dialog.
+    (0x801A55E4, (0x27BDFFE0, 0xAFB00018), "vanilla_king_bobomb_act_0"),
+)
+
 # Dead code after the game loop's unconditional branch back: 6 nops, the never-reached epilogue, 2 nops.
 LOADER_CAVE = 0x80153C98
 LOADER_CAVE_ORIGINAL = bytes.fromhex(
@@ -234,6 +300,13 @@ def main():
     parser.add_argument("--modes", action="store_true", help="game modes: the HORSE button (src/modes.c)")
     parser.add_argument("--vanilla", help="with --notices: the vanilla ROM, for its HUD font")
     parser.add_argument("--vanilla-font-rom", type=lambda s: int(s, 0), help="where its font goes in ROM")
+    parser.add_argument("--vanilla-gameplay", action="store_true",
+                        help="undo Kaze's gameplay and rendering changes that two players don't need")
+    parser.add_argument("--vanilla-dialogs", action="store_true",
+                        help="with --vanilla-gameplay: NPC dialogs and signs (VANILLA_DIALOG_FUNCTION_REPLACEMENTS)")
+    parser.add_argument("--transplant", metavar="PREFIX",
+                        help="vanilla functions to put in: PREFIX.bin at its ROM address, and Kaze's functions "
+                             "listed in PREFIX.json jumping to them (tools/kaze_audit/transplant.py)")
     parser.add_argument("--no-room-fix", action="store_true",
                         help="keep Kaze's room callback (for showing that the room test catches it)")
     args = parser.parse_args()
@@ -276,6 +349,12 @@ def main():
         call_hooks += NOTICE_CALL_HOOKS
     if args.modes:
         call_hooks += MODES_CALL_HOOKS
+    if args.vanilla_gameplay:
+        word_patches += VANILLA_GAMEPLAY_WORD_PATCHES + VANILLA_RENDER_WORD_PATCHES
+        replacements += VANILLA_GAMEPLAY_FUNCTION_REPLACEMENTS
+        call_hooks += VANILLA_GAMEPLAY_CALL_HOOKS
+        if args.vanilla_dialogs:
+            replacements += VANILLA_DIALOG_FUNCTION_REPLACEMENTS
 
     def blob_function(name):
         if name not in symbols:
@@ -294,6 +373,13 @@ def main():
     for offset, original, name in data_pointers:
         replace(rom, offset, struct.pack(">I", original), struct.pack(">I", blob_function(name)),
                 f"geo layout pointer to {name}")
+    if args.transplant:
+        meta = json.load(open(args.transplant + ".json"))
+        code = open(args.transplant + ".bin", "rb").read()
+        replace(rom, meta["rom"], b"\xff" * len(code), code, "vanilla transplant")
+        for fn in meta["functions"]:
+            replace(rom, rom_offset(fn["kaze"]), struct.pack(">II", *fn["kaze_words"]),
+                    struct.pack(">II", j(fn["kaze"], fn["entry"]), 0), f"{fn['name']} -> vanilla")
     replace(rom, rom_offset(LOADER_CAVE), LOADER_CAVE_ORIGINAL, loader, "loader")
     replace(rom, args.blob_rom, b"\xff" * args.blob_size, blob, "blob")
     if args.notices:

@@ -124,7 +124,9 @@ idle.
   layouts) via `update_graph_node_camera` (`0x8018933C`), which copies pos (`+0x8C`), focus (`+0x80`)
   and roll (`+0x7A`) from the Lakitu state of `gCamera`'s player. `update_camera` leaves `gCamera` at
   the last camera updated, so single-view builds point `gCamera` (and `gCurrentArea + 0x24`) at the
-  local camera for the duration of `render_game` and restore both afterwards. The order the two
+  local camera for the duration of `render_game` and restore both afterwards. Split-screen builds with fixed ticks need
+  the same for each half: the logic leaves `gCamera` at player 2's, so both halves showed player 2's
+  view until `src/view.c` pointed it at the half being drawn (`gSplitscreenView`). The order the two
   cameras update in doesn't change the game state; both consoles use player 1 then player 2.
 - Drawing writes `oAnimState` (`+0xF0`), and only for objects on screen, so two consoles drawing
   different views disagree (the recorded castle route diverged at tick 2118 on a castle-grounds
@@ -287,6 +289,40 @@ checked in Ares where noted. Levels, courses and acts are numbered as in vanilla
   tick 49 when moved before then: during the spawn animation (about 45 ticks) Mario doesn't collect
   stars.
 
+### What the pick screen's choices turned up (checked in Ares with `-DMODES_TEST_CHOICES`)
+
+| What | Address | Notes |
+|---|---|---|
+| `gTTCSpeedSetting` | `0x8024A6EA` | s16, read by TTC's objects as they load (18 loads); 0 slow, 1 fast, 2 random, 3 stopped |
+| `gPaintingMarioYEntry` | `0x80218F3C` | f32; `geo_wdw_set_initial_water_level` (`0x801C5F60`) keeps vanilla's thresholds: low up to 1382.4, high from 1600 |
+| `gNeverEnteredCastle` | `0x80223598` | s8; the bridge's Lakitu deletes itself unless it's set |
+| `bhvBowsersSub`, `bhvToadMessage`, `bhvMips`, `bhvCameraLakitu` | `0x130022D8`, `0x13002EF8`, `0x13004498`, `0x130048F0` | found by their scripts' calls to `bhv_bowsers_sub_loop` (`0x801BAC44`), `bhv_toad_message_init` (`0x80178FC0`), `bhv_mips_init` (`0x801E5668`), `bhv_camera_lakitu_init` (`0x801EE85C`) |
+| `interact_coin` | `0x801586E0` | spawns the 100-coin star when both players' coins together reach 100 |
+| `interact_warp` | `0x801589F4` | Kaze's: a pipe puts the player in `ACT_DISAPPEARED` (`0x1300`, argument `0x40002`, the warp to follow) unless a player already is; fading warps go through actions `0x1336` and `0x1337` (not looked into) |
+| `init_level` | `0x80156B30` | with no warp, both players get `ACT_IDLE`, or `ACT_INTRO_CUTSCENE` when the save file doesn't exist |
+
+- **Setting a course up as its painting would** works by setting `gTTCSpeedSetting` or
+  `gPaintingMarioYEntry` before the warp: TTC read 3 after loading with it stopped, and WDW's water
+  stood at 2823 with the high height. Bowser's sub deletes itself (vanilla's `bhv_bowsers_sub_loop`)
+  while the save has Bowser in the Fire Sea's key or the upstairs door unlocked; it's in DDD's area 2,
+  which area 1's `SURFACE_INSTANT_WARP_1E` floor (around `(4200, -511, 0)`) leads to.
+- **Toad's and MIPS's stars** are vanilla's: Toads at 12, 25 and 35 stars give stars 0-2 of the castle
+  (`COURSE_NONE`); MIPS gives star 3 from 15 stars, or star 4 from 50 once star 3 is in the save. The
+  star doors (`interact_door`) count the save's stars too. Toad 1 and MIPS are in the castle's area 3
+  (the basement), Toads 2 and 3 in area 2 (upstairs; Toad 3 past the 50-star door).
+- **The new file's intro:** `act_intro_cutscene` switches on its action argument (vanilla's
+  `advance_cutscene_step` clears the state and adds 1 to the argument), not the action state. Started at
+  step 1 (`INTRO_CUTSCENE_PEACH_LAKITU_SCENE`) with the camera event not `CAM_EVENT_START_INTRO`, only
+  its pipe part plays: 37 ticks, the pipe rises, Mario jumps out, lands, the pipe sinks, `ACT_IDLE`.
+  Step 0 sets the event that starts the camera's Peach letter and flight.
+- **Loading a level without a warp,** as from the file select: `sWarpDest.type` 0 and
+  `fade_into_special_warp(level, 0)`; `play_mode_change_level` then returns the level, and Mario
+  starts at its `MARIO_POS`.
+- **Warp doors** (`interact_warp_door`, vanilla's) start `ACT_PULLING_DOOR` or `ACT_PUSHING_DOOR` as
+  Mario walks into one; the warp comes later in the action. Interactions use the collisions found the
+  tick before.
+- `mips` is a macro in the MIPS compiler: a variable named `mips` doesn't compile.
+
 ### The file select screen
 
 Its code is in the segment loaded with Goddard's at `0x8041E000` (ROM `0x22E9B0`), DMA'd as it
@@ -324,6 +360,83 @@ Game modes add the HORSE button there: spawned after ERASE (model 11 at x 6400),
 `sSelectedButtonID` leaves alone. Its label goes where the sound label would be. Once it's full
 screen, `sSelectedFileNum` starts the game.
 
+## Kaze's changes to vanilla gameplay
+
+Kaze built the decomp's C (US) with IDO `-O2`; vanilla SM64 (US) was built unoptimised, so its ROM
+can't be compared with his. Compiling the decomp's `src/game` and `src/engine` with IDO 5.3 `-O2`
+gives his code instruction for instruction wherever he didn't change it (`update_walking_speed`, for
+example). How to redo the comparison: clone n64decomp/sm64 into `build/decomp` (Docker under Colima only
+sees the home folder), `make -C tools ido-static-recomp` there in the libdragon-sdk image, compile each
+file with the decomp's flags plus `-O2 -mips2 -DVERSION_US=1 -DF3D_OLD=1 -D_FINALROM=1` (`ingame_menu.c`
+needs the generated `text_strings.h`), `mips64-elf-objdump -dr` the objects and `-D -b binary` Kaze's
+code, then `build/decomp/o2diff.py` matches functions (call targets, RAM addresses and branch distances
+normalised; float constants compared by value; `--semantic` also ignores register naming). 895 of 2787
+functions are unchanged or differ only by `cameraToObject` moving from `+0x54` to `+0x260`.
+
+Most differences in the Mario code are for two players: each player's camera (`MarioState + 0xD4`,
+replacing `m->area->camera`), the death bubble (`0x1373`), per-player pole/cannon/grab state and coins,
+doors and warp pipes for two. These are gameplay changes, with what `--vanilla-gameplay` does:
+
+| Function | Kaze | Vanilla | Patch |
+|---|---|---|---|
+| `act_walking` (`0x8016C098`) | stick held back at 0 < speed < 10 turns Mario on the spot | turns 0x800 a tick until speed 16, then skids round | `0x8016C198` |
+| `mario_update_windy_ground` | push `3.2 + gGlobalTimer % 8` | `% 4` | `0x8015E940` |
+| `update_mario_geometry_inputs` | ceiling found from `pos[1]` | from `floorHeight` | `0x8015D204` |
+| `perform_air_quarter_step` | no landing while rising (`vel[1] > 0`) with `gMarioObject->platform` set | lands whenever the next position is at or below the floor | `0x8015F0A0` |
+| `resolve_and_return_wall_collisions` (`0x8015B800`) | the wall most facing `gCurrentObject`'s move angle | the last wall found | `src/vanilla.c` |
+| `mario_ready_to_speak`, `set_mario_npc_dialog` (`0x8015FF30`, `0x8015FF3C`) | stubs: always ready, always "speaking", so NPCs skip their dialog (bridge Lakitu never starts, Koopa the Quick races at once, the cannon Bob-omb opens it at once, Mario keeps holding the baby penguin) | Mario reads (`ACT_READING_NPC_DIALOG`, still at `0x8015FF48`) | `src/vanilla.c` |
+| `cur_obj_update_dialog`, `cur_obj_update_dialog_with_cutscene` (`0x801A39E8`, `0x801A3A00`) | stubs answering YES at once | the dialog state machines | same |
+| `cutscene_object_with_dialog` (`0x801906EC`) | runs the dialog camera cutscene on every player's camera (per-player copies of `sObjectCutscene`, `gRecentCutscene`, `sCutsceneDialogID`) | one camera cutscene that stops time | same, without the camera move or the stop |
+| `interact_text` (`0x8015A5A4`, `INTERACT_TEXT` in the handler table at `0x80215940`) | only pushes Mario away: signs can't be read, NPCs can't be talked to (`check_read_sign` and `check_npc_talk` are still there, uncalled) | reads signs, talks to NPCs (A or B in the US version) | transplant |
+| `act_reading_sign` (`0x8016035C`) | vanilla's, per-player camera | camera cutscene and time stop | `src/vanilla.c`, without them |
+| the cannon Bob-omb (`bobomb_buddy_act_idle`, `_act_talk`, `_cannon_dialog`) | opens the cannon when Mario comes within 200 units, no text | talks when spoken to, then opens it | transplant |
+| Koopa the Quick (`koopa_the_quick_act_show_init_text`, `_act_after_race`, `obj_begin_race`) | races at once, no text | asks first, holds Mario until the gun | transplant |
+| `king_bobomb_act_0` (`0x801A55E4`) | fights at once; boss camera focus per player (`0x80215F38`, `+4`) | "You've got some nerve" first | `src/vanilla.c`, focus kept per player |
+| `act_sleeping` (`0x8016824C`) | no snoring, music not lowered | snores, lowers the music | `src/vanilla.c` |
+| intro pipe (`intro_cutscene_peach_lakitu_scene`, `_raise_pipe`, `_lower_pipe`) | each player's intro spawns a pipe, `sIntroWarpPipeObj` keeps the last: the first never sinks or goes away, the second sinks twice as fast | one pipe, sinking 5 a tick | `src/vanilla.c`, a pipe per player |
+| `take_damage_and_knock_back` (`0x801585A0`), `detect_object_hurtbox_overlap` (`0x801C0F34`) | no `INT_SUBTYPE_DELAY_INVINCIBILITY` check: enemies hurt from their hitbox's reach | hurt only inside the smaller hurtbox; the flag is set against `gMarioObject` only | `src/vanilla.c`, the flag per player (bits `0x20000`, `0x10000`, copied to `0x2` before each player's interactions by a hook on `0x8015DBAC`) |
+
+The dialogs work for two players: an NPC talks with the player reading its dialog (`usedObj`), else one
+who pressed A or B at it, else the one it targets; only that player stops (reading is intangible), and
+the text box opens without the camera move. Checked in Ares: the bridge Lakitu, Koopa the Quick (player
+1 and 2: the whole speech, "yes", the race), the cannon Bob-omb (text, the cannon opening, the second
+text) and King Bob-omb's speech before the fight; two consoles stay identical through the Lakitu dialog.
+The other NPCs (the penguin mother, toads, Hoot, Wiggler, Whomp, Eyerok, Yoshi, MIPS, Dorrie, the snowmen)
+still call the dialog functions in Kaze's code, so the restored functions are all they need; not each
+checked yet. Either player's A or B moves any text box on (Kaze's text box reads both controllers).
+`VANILLA_DIALOGS=0` builds without them.
+
+Rendering, too: Kaze's render-mode tables (`renderModeTable_1Cycle` at `0x80215E80`, `_2Cycle` at
+`0x80215EC0`, read only by `geo_process_master_list_sub`) drop `IM_RD` from the three z-buffered opaque
+layers, so the blender can't mix an edge pixel with what is behind it: edges are jagged and show gaps
+(the title logo shows it). `VANILLA_RENDER_WORD_PATCHES` puts vanilla's modes back; the title logo is then
+pixel for pixel vanilla's in Ares. It costs a framebuffer read per opaque pixel, as vanilla does. The video
+mode (`OS_VI_NTSC_LAN1`) and VI features are vanilla's.
+
+### Transplants (tools/kaze_audit/transplant.py)
+
+Where Kaze removed code from a vanilla function, vanilla's compiled function is put back as it is:
+taken from the decomp's objects (statics found through `.mdebug`), relocated against Kaze's ROM and run
+from RAM `0x80271000` (ROM `0x7F0000`, loaded by `src/vanilla.c` on the first game-loop pass), with
+Kaze's function's first two words replaced by a jump. Addresses come from `symbols.txt`, from Kaze's
+instructions that line up with vanilla's (exact matches weigh most; the address an instruction forms is
+followed through `lui`/`addiu`), from Kaze's callers' calls, from tables of function pointers, or by
+hand (`name@0xADDR`); constants and jump tables are copied along. Every resolved address is listed in
+`vanilla/transplant.json`. Check it: a vanilla global that Kaze made per player (`gSecondCameraFocus`)
+lines up with only one of his stores, which once put a data address in libultra's code (a crash on
+entering Bob-omb Battlefield act 1); data addresses in code are now refused and `bhv*` addresses must
+start with `BEGIN`, but functions that write such globals are better written in C (`king_bobomb_act_0`).
+Regenerate with `tools/kaze_audit/setup.sh` then `python3 tools/kaze_audit/transplant.py build/decomp
+0x80271000 0x7F0000 vanilla/transplant <names>` (the list is in `vanilla/transplant.json`).
+
+Read and kept (vanilla, or vanilla made per player): floor, wall, ceiling, water and gas lookups and
+surface loading (vanish-cap walls check the colliding player, water regions are read through fixed
+addresses); platform displacement (each player's platform and position, vanilla's 4-unit threshold and
+math); object collision (squared distances instead of `sqrtf`, and pairs Kaze excludes for two players);
+swimming (the death warp node `0xF1`, each player's camera); knockback (per-player `sInvulnerable` at
+`MarioState + 0xD8`), coins and cap flags per player. Not read yet: the camera, the HUD (all of `hud.c`
+differs) and the pause menu.
+
 ## RAM above the main segment
 
 | Range | Contents |
@@ -331,7 +444,7 @@ screen, `sSelectedFileNum` starts the game.
 | `0x80151000`–`0x80222780` | main code and data |
 | `0x80222780`–`0x8024F660` | main BSS (cleared by the entry point) |
 | `0x8024F660`–`0x80251000` | end of the boot code's 1 MiB copy; libultra variables up to about `0x80250900` |
-| `0x80251000`–`0x80283800` | unreferenced; our code uses `0x80260000`–`0x80270000`, and `NET` builds in Ares the link mailbox at `0x80270000`–`0x80270820` (`src/link_ares.c`) |
+| `0x80251000`–`0x80283800` | unreferenced; our code uses `0x80258000`–`0x80270000` (until HORSE's choices outgrew 64 KiB, `0x80260000`), and `NET` builds in Ares the link mailbox at `0x80270000`–`0x80270820` (`src/link_ares.c`) |
 | `0x80283800`–`0x8029A800` | engine segment, loaded from ROM `0xD2780`–`0xE2C10` |
 | `0x8029A800`–`0x8030B000` | three 320×240 16-bit framebuffers |
 | `0x8030B000`–`0x80800000` | main pool; Goddard is loaded at a fixed `0x8041E000`, and ROM `0xE2C40`–`0x117FC0` is DMA'd straight to `0x80780000` |
@@ -354,11 +467,12 @@ a null object (exception 02, PC `0x804448FC`).
 ## What the patch changes
 
 - **Load the code:** the boot thread's `jal load_engine_code_segment` (`0x80151798`) calls `src/loader.S`
-  instead, which runs that function and then copies ROM `0x7D0000`–`0x7E0000` to `0x80260000`.
+  instead, which runs that function and then copies ROM `0x7C8000`–`0x7E0000` (free in Kaze's ROM, all
+  `0xFF`) to `0x80258000`.
 - **Where the loader lives:** `0x80153C98`–`0x80153CDC`, 18 instructions after the game loop's
   unconditional branch back (6 nops and the epilogue of a function that never returns). Nothing branches
   there.
-- **Hook:** the game loop's `jal osContGetReadData` (`0x80153C64`) jumps to `net_hook` at `0x80260000`.
+- **Hook:** the game loop's `jal osContGetReadData` (`0x80153C64`) jumps to `net_hook` in the blob.
 - **Checksum:** the CIC-6102 header CRC is recomputed. The patcher first checks its CRC code against the
   base ROM's own header.
 

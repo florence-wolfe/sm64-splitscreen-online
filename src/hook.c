@@ -40,6 +40,12 @@ static void replay_route(OSContPad *pad) {
 
 /* Replaces the game loop's osContGetReadData(gControllerPads) call, the start of each pass. */
 void hook_controller_read(OSContPad *pads) {
+#ifdef VANILLA_TRANSPLANT
+    if (pass == 0) {
+        void vanilla_transplant_load(void);
+        vanilla_transplant_load();
+    }
+#endif
     perf_pass_start();
     checksum_report();
     osContGetReadData(pads);

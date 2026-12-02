@@ -63,4 +63,17 @@ for tick in ${SHOT_AT_TICKS:-}; do
     done
     shoot "tick-$tick"
 done
-while (( SECONDS - start < seconds )) && ! done_yet; do sleep 0.2; done
+# SHOT_ON=REGEX also screenshots SHOT_DELAY seconds (default 0.3) after each new log line matching it,
+# for moments that aren't at a fixed tick, like a message over a stopped game.
+shots_on=0
+while (( SECONDS - start < seconds )) && ! done_yet; do
+    if [[ -n ${SHOT_ON:-} ]]; then
+        seen=$(grep -cE "$SHOT_ON" "$out/ares.log" || true)
+        if (( seen > shots_on )); then
+            shots_on=$seen
+            sleep "${SHOT_DELAY:-0.3}"
+            shoot "on-$(printf %03d "$seen")"
+        fi
+    fi
+    sleep 0.1
+done

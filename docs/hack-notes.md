@@ -257,6 +257,73 @@ checked in Ares where noted. Levels, courses and acts are numbered as in vanilla
 - Marking a star of the course in `gSaveBuffer` stopped Bob-omb Battlefield's intro dialog, which
   also confirms the buffer's address and layout.
 
+### What building HORSE turned up (src/modes.c)
+
+- **A warp into the level already loaded** (a round's second run in the same course) is typed "same
+  area" or "change area" by `initiate_warp`. With `set_play_mode(4)` the level still reloads, but
+  `init_mario_after_warp` spawns the Mario objects only for "change level" warps, so `init_mario`
+  stored a null Mario object and crashed (exception 03 at `0x8015DEB0`). The mode sets
+  `sWarpDest.type` to 1 (change level) after `initiate_warp`.
+- **Action 0 is "Mario not set up yet"** to `init_mario_after_warp` (vanilla's `ACT_UNINITIALIZED`
+  check), which then skips spawning and setting up Mario for player 1. Warping while player 1 was
+  parked left the game targeting a dead object: the cannon's code (`0x801A7D58`) reads
+  `gMarioObject + 0x218` and crashed (exception 02 at `0x801A7D74`). Parked players get `ACT_IDLE`
+  (`0x0C400201`) back right before a warp; no logic runs before the level reloads.
+- **Mario object `+0x218`** holds the player's MarioState: `spawn_objects_from_info` (around
+  `0x8019E090`) makes the first Mario spawn of a level player 1's (`0x8024A5E0`, `gMarioStates[0]`) and
+  the next player 2's (`0x8024A5E4`, `gMarioStates[1]`).
+- **Course intro text:** `load_level_init_text` (`0x801546EC`) reads the dialog from `gCurrentArea +
+  0x34 + n`, `0xFF` being none; setting both to `0xFF` when a run's course has loaded skips the intro
+  without touching the save.
+- **Stopping the game** as dialogs do: `sTransitionTimer = -1`, `sTransitionUpdate = 0`,
+  `set_play_mode(3)`. `play_mode_change_area` then waits forever; setting the timer to 0 resumes
+  normal play on the next pass. A warp from there needs the timer at 0 first, or
+  `play_mode_change_level` counts down from -1 and never changes level.
+- **Health carries over** from level to level, so the mode sets it (and lives) when a run's course has
+  loaded.
+- **Kaze's HUD font** also has `'` (index 56) and `"` (57), used for times; the other punctuation slots
+  are empty.
+- In `LOCAL=1` builds a run's grab came 2 ticks after the test moved the runner onto the star, or at
+  tick 49 when moved before then: during the spawn animation (about 45 ticks) Mario doesn't collect
+  stars.
+
+### The file select screen
+
+Its code is in the segment loaded with Goddard's at `0x8041E000` (ROM `0x22E9B0`), DMA'd as it
+starts. Vanilla's `file_select.c`, with Kaze's changes:
+
+| What | Address | Notes |
+|---|---|---|
+| `bhv_menu_button_manager_init` | ends `0x80421048` | spawns the four files, then SCORE (model 7, x -6400), COPY (5, -2134), ERASE (4, 2134), all at y -3500, with `spawn_object_rel_with_rot` (`0x8019F2D0`) |
+| `bhv_menu_button_manager_loop` | `0x8042120C` | switch on `sSelectedButtonID` for ids -1 to 27 (jump table `0x80446FBC`), others do nothing |
+| `check_main_menu_clicked_buttons` | `0x8042104C` | checks only the first seven buttons: Kaze's menu has no sound button |
+| `load_main_menu_save_file(button, file)` | `0x80420748` | sets `sSelectedFileNum` (`0x80446CFC`, s8) once the button is full screen (state 2) |
+| `check_clicked_button(x, y, depth)` | `0x8041EBE0` | the main menu passes the button's position and 200.0 |
+| `sMainMenuButtons` | `0x804587D8` | |
+| `sSelectedButtonID` | `0x80446CC0` | s8; `print_file_select_strings` (`0x804238F0`) only switches on -1 to 10 |
+| `print_main_menu_strings` | around `0x80421B04` | SCORE, COPY, ERASE with `print_generic_string` (`0x801CB4FC`) at y `0x27`; it positions the sound label (`get_str_x_pos_from_center`, `0x801CC1E8`, at `0x80421C74`) but never prints it, and `handle_cursor_button_input` forces `sSoundMode` (`0x80446CF0`) to 3 every frame |
+| Menu models | level script at ROM `0x2A5120` | 3 to 12 as vanilla's, including 11, the purple sound button |
+
+The STEREO, MONO and HEADSET strings are still at ROM `0x2576E0`, `0x2576E8` and `0x2576F0`.
+
+### Text and HUD for modes
+
+- **The game's text font in gameplay:** `print_generic_string(x, y, text)` (`0x801CB4FC`, y from the
+  bottom of the screen) between the display lists `dl_ia_text_begin` (`0x02011C28`) and
+  `dl_ia_text_end` (`0x02011CB0`), after `create_dl_ortho_matrix` (`0x801CB27C`) and a white
+  `G_SETENVCOLOR`; `get_str_x_pos_from_center` (`0x801CC1E8`) centres it. Text is in the game's encoding
+  (0-9, A-Z from `0x0A`, a-z from `0x24`, space `0x9E`, `0xFF` ends it).
+- **Segment 2 text tables:** course names `0x02010ED4`, act (star) names `0x02011898` (course x 6 +
+  act), the dialog table `0x020109D4`.
+- **Power meter:** `sPowerMeterHUD` is one 12-byte struct per player at `0x8021A600` (s8 animation,
+  s16 x, s16 y). Kaze set x to 26 (the left of each half); the y animation is vanilla's (appears at 166,
+  settles at 200, hides past 301). Single-view builds patch x back to vanilla's 140.
+
+Game modes add the HORSE button there: spawned after ERASE (model 11 at x 6400), clicked through
+`check_clicked_button` after Kaze's check, and marked selected with id 28, which every switch on
+`sSelectedButtonID` leaves alone. Its label goes where the sound label would be. Once it's full
+screen, `sSelectedFileNum` starts the game.
+
 ## RAM above the main segment
 
 | Range | Contents |
@@ -327,6 +394,14 @@ a null object (exception 02, PC `0x804448FC`).
   (`PKT G`), so the computer numbers its messages and resends from the console's acknowledgement.
   The firmware answers commands with `CMP` where the docs say `RSP`. Resetting the serial link (DTR,
   DSR) when the app opens it drops what was waiting, so the console repeats its hello every second.
+- SummerCart64 IS-Viewer (firmware v2.20, `sw/controller/src/isv.c`): the cartridge doesn't print on a
+  write to `+0x14` as Ares does. It polls its memory for the token `IS64` at `+0x00`, sends the ring
+  from its read pointer (`+0x04`, which it moves) to the write pointer (`+0x14`), the ring being from
+  `+0x20`, and sends nothing without the token. The console's writes reach that memory only with
+  `ROM_WRITE_ENABLE` on, which `sc64deployer debug --isv` turns on with `ISV_ADDRESS`; sm64-online does
+  both with `--isv-log` and turns both off without it. `LINK=sc64` builds write the log that way
+  (`src/isviewer.c`). The first console-to-Ares game also saw the app's first identify command go
+  unanswered once, so the app tries the reset and identify three times.
 - `src/notice.c` draws notices with the CPU into framebuffers (RGBA16, `VI_WIDTH` 320). A frozen
   frame is the one at `VI_ORIGIN` (`0xA4400004`); before the game's first frame the origin is `0x27F`, a
   small offset from address 0, and drawing there (misaligned halfword stores over low RAM) crashed the

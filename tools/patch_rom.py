@@ -13,10 +13,11 @@ BASEROM_CRC32 = 0x2DA17419  # target CRC32 recorded in Kaze's .bps
 ROM_SIZE = 0x800000
 VANILLA_CRC32 = 0x3CE60709  # Super Mario 64 (USA): source CRC32 recorded in Kaze's .bps
 # Vanilla's segment 2 (HUD font among it), MIO0-compressed. Kaze's has a Z where vanilla's D was, so net
-# builds carry this copy and src/notice.c unpacks vanilla's D from it. The release patch, made from the
-# vanilla ROM, copies it from the player's own ROM.
+# and local builds carry this copy and src/notice.c unpacks vanilla's D from it. The release patch, made
+# from the vanilla ROM, copies it from the player's own ROM.
 VANILLA_SEGMENT_2 = (0x108A40, 0x114750)
-# Kaze's credit on the title screens ("Kade": his HUD font has a Z where the D was), blanked in net builds.
+# Kaze's credit on the title screens ("Kade": his HUD font has a Z where the D was), blanked in net and
+# local builds.
 CREDIT = b"By Kade Emanuar\0"
 CREDITS = (0xCE278, 0xCF2D0)
 # The crash screen's request, under the register dump.
@@ -27,6 +28,7 @@ CRASH_REQUEST = (0xCDD2C, b"SEND THIS SCREEN TO KAZE!\0", b"SEND THIS SCREEN TO 
 SEGMENTS = (
     (0x80151000, 0x80222780, 0x1000),   # main
     (0x80283800, 0x80293C90, 0xD2780),  # engine
+    (0x8041E000, 0x804587C0, 0x22E9B0), # the file select's code, with Goddard's (DMA'd when it loads)
 )
 
 # RAM that no code or pointer in the ROM references: above the boot code's 1 MiB copy (which also
@@ -57,6 +59,10 @@ SINGLE_VIEW_WORD_PATCHES = (
     (0x801D45F0, 0x00034880, 0x00004825, "power meter y: sll t1, v1, 2 -> move t1, zero"),
     (0x801D45F8, 0x01234821, 0x00000000, "power meter y: addu t1, t1, v1 -> nop"),
     (0x801D4604, 0x01234823, 0x00000000, "power meter y: subu t1, t1, v1 -> nop"),
+    # Each player's sPowerMeterHUD (0x8021A600, 12 bytes each: s8 animation, s16 x, s16 y) has x 26, the
+    # left of a half; vanilla's 140 puts the meter back at the top centre. Its y animation is vanilla's.
+    (0x8021A600, 0x0000001A, 0x0000008C, "player 1's power meter x 26 -> 140"),
+    (0x8021A60C, 0x0000001A, 0x0000008C, "player 2's power meter x 26 -> 140"),
     # render_hud_coins draws the shared coin count at the right edge on the line between the halves
     # (y 0x67); move it to the top row, at vanilla's x (168, 184, 198), between lives and stars.
     (0x801D4C48, 0x240400FC, 0x240400A8, "coins: coin glyph x 0xFC -> 168"),
@@ -74,11 +80,18 @@ SINGLE_VIEW_CALL_HOOKS = (
     (0x801D5220, 0x801D4F28, "hud_camera_status"),  # render_hud_camera_status
 )
 
-# Net builds (src/notice.c): display_and_vsync's two osViSwapBuffer calls, so notices can be drawn into
-# each finished frame before it's shown.
-NET_CALL_HOOKS = (
+# Net and local builds (src/notice.c): display_and_vsync's two osViSwapBuffer calls, so text can be drawn
+# into each finished frame before it's shown.
+NOTICE_CALL_HOOKS = (
     (0x80152B88, 0x8020B930, "notice_swap"),
     (0x80152BB8, 0x8020B930, "notice_swap"),
+)
+
+# Game modes (src/modes.c): a HORSE button on the file select screen, next to SCORE, COPY and ERASE.
+MODES_CALL_HOOKS = (
+    (0x80421014, 0x8019F2D0, "modes_spawn_menu_buttons"),  # menu init: spawn the ERASE button
+    (0x80421240, 0x8042104C, "modes_main_menu_clicks"),    # menu loop: check_main_menu_clicked_buttons
+    (0x80421C74, 0x801CC1E8, "modes_main_menu_label"),     # print_main_menu_strings: the sound label's x
 )
 
 # Fixed ticks (src/tick.c): one logic tick per game-loop pass instead of Kaze's real-time accumulator.
@@ -215,8 +228,11 @@ def main():
                         help="keep Kaze's real-time logic scheduling")
     parser.add_argument("--single-view", action="store_true",
                         help="draw one player's view full screen instead of the split screen")
-    parser.add_argument("--net", action="store_true", help="NET=1 build: draw notices into frames")
-    parser.add_argument("--vanilla", help="net builds: the vanilla ROM, for its HUD font")
+    parser.add_argument("--credit", action="store_true",
+                        help="blank Kaze's title credit; the crash screen asks for the screen to be sent to Flo")
+    parser.add_argument("--notices", action="store_true", help="draw text into frames (src/notice.c)")
+    parser.add_argument("--modes", action="store_true", help="game modes: the HORSE button (src/modes.c)")
+    parser.add_argument("--vanilla", help="with --notices: the vanilla ROM, for its HUD font")
     parser.add_argument("--vanilla-font-rom", type=lambda s: int(s, 0), help="where its font goes in ROM")
     parser.add_argument("--no-room-fix", action="store_true",
                         help="keep Kaze's room callback (for showing that the room test catches it)")
@@ -256,8 +272,10 @@ def main():
     if args.single_view:
         call_hooks += SINGLE_VIEW_CALL_HOOKS
         word_patches += SINGLE_VIEW_WORD_PATCHES
-    if args.net:
-        call_hooks += NET_CALL_HOOKS
+    if args.notices:
+        call_hooks += NOTICE_CALL_HOOKS
+    if args.modes:
+        call_hooks += MODES_CALL_HOOKS
 
     def blob_function(name):
         if name not in symbols:
@@ -278,12 +296,13 @@ def main():
                 f"geo layout pointer to {name}")
     replace(rom, rom_offset(LOADER_CAVE), LOADER_CAVE_ORIGINAL, loader, "loader")
     replace(rom, args.blob_rom, b"\xff" * args.blob_size, blob, "blob")
-    if args.net:
+    if args.notices:
         vanilla = open(args.vanilla, "rb").read()
         if zlib.crc32(vanilla) != VANILLA_CRC32:
             sys.exit(f"{args.vanilla} is not Super Mario 64 (USA) (CRC32 {zlib.crc32(vanilla):#010x})")
         start, end = VANILLA_SEGMENT_2
         replace(rom, args.vanilla_font_rom, b"\xff" * (end - start), vanilla[start:end], "vanilla segment 2")
+    if args.credit:
         for at in CREDITS:
             replace(rom, at, CREDIT, b"", "title credit")
         replace(rom, *CRASH_REQUEST, "crash screen request")

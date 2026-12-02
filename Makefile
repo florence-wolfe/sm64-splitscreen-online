@@ -29,7 +29,7 @@ LINK ?= ares
 # LOCAL=1 (not with NET=1) leaves out the player 2 mirror: player 2 plays from controller 2, as in
 # Kaze's hack, for trying things on one console or in one Ares.
 LOCAL ?= 0
-# Net builds take vanilla's HUD font (its D) from Super Mario 64 (USA) (tools/patch_rom.py).
+# Net and local builds take vanilla's HUD font (its D) from Super Mario 64 (USA) (tools/patch_rom.py).
 VANILLA ?= vanilla.z64
 VANILLA_FONT_ROM := 0x7E0000
 BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net$(if $(filter sc64,$(LINK)),-sc64))$(if $(filter 1,$(LOCAL)),/local)$(if $(VIEW),/view$(VIEW))
@@ -82,9 +82,9 @@ endif
 ifeq ($(FIXED_TICKS),0)
 $(error NET=1 needs fixed ticks)
 endif
-CFLAGS += -DNET -DVANILLA_FONT_ROM=$(VANILLA_FONT_ROM)
-PATCH_FLAGS += --single-view --net --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
-NET_INPUTS := $(VANILLA)
+CFLAGS += -DNET -DMODES -DVANILLA_FONT_ROM=$(VANILLA_FONT_ROM)
+PATCH_FLAGS += --single-view --credit --notices --modes --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
+VANILLA_INPUTS := $(VANILLA)
 ifeq ($(LINK),sc64)
 CFLAGS += -DLINK_SC64
 else ifneq ($(LINK),ares)
@@ -96,7 +96,10 @@ ifeq ($(LOCAL),1)
 ifeq ($(NET),1)
 $(error LOCAL=1 is for playing without the network, so leave NET out)
 endif
-CFLAGS += -DLOCAL
+# Game modes (src/modes.c) draw their text with src/notice.c, as net builds do.
+CFLAGS += -DLOCAL -DMODES -DVANILLA_FONT_ROM=$(VANILLA_FONT_ROM)
+PATCH_FLAGS += --credit --notices --modes --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
+VANILLA_INPUTS := $(VANILLA)
 endif
 
 ifeq ($(AUTOPLAY),1)
@@ -158,7 +161,7 @@ $(BUILD_DIR)/loader.elf: $(BUILD_DIR)/loader.o src/loader.ld src/hack.ld
 $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
 	$(OBJCOPY) -O binary $< $@
 
-$(OUT): baserom.z64 $(NET_INPUTS) $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin $(BUILD_DIR)/blob.syms tools/patch_rom.py
+$(OUT): baserom.z64 $(VANILLA_INPUTS) $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin $(BUILD_DIR)/blob.syms tools/patch_rom.py
 	python3 tools/patch_rom.py baserom.z64 $(BUILD_DIR)/loader.bin $(BUILD_DIR)/blob.bin \
 		$(BUILD_DIR)/blob.syms $@ \
 		--blob-ram $(BLOB_RAM) --blob-rom $(BLOB_ROM) --blob-size $(BLOB_SIZE) --loader-ram $(LOADER_RAM) \

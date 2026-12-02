@@ -28,7 +28,7 @@ void render_hud_power_meter(int player);
 void *segmented_to_virtual(u32 address);
 
 static u8 *local_mario(void) {
-    return gMarioStates + LOCAL_PLAYER * MARIO_STATE_SIZE;
+    return gMarioStates + VIEW_PLAYER * MARIO_STATE_SIZE;
 }
 
 static void display_list(u32 address) {
@@ -39,7 +39,7 @@ static void display_list(u32 address) {
 
 /* render_hud_mario_lives (0x801D4AC4) for the local player, in player 1's spot. */
 void hud_lives(void) {
-    print_text(4, HUD_TOP_Y, LOCAL_PLAYER == 0 ? gHudMarioHeadText : gHudLuigiHeadText);
+    print_text(4, HUD_TOP_Y, VIEW_PLAYER == 0 ? gHudMarioHeadText : gHudLuigiHeadText);
     print_text(0x14, HUD_TOP_Y, gHudCrossText);
     print_text_fmt_int(0x24, HUD_TOP_Y, gHudIntFormat, *(s8 *)(local_mario() + MARIO_NUM_LIVES));
 }
@@ -47,7 +47,7 @@ void hud_lives(void) {
 /* render_hud draws the power meter for player 1 and then player 2; this replaces the first call and
  * the patcher drops the second. The patcher also makes the meter's position player-independent. */
 void hud_power_meter(void) {
-    render_hud_power_meter(LOCAL_PLAYER);
+    render_hud_power_meter(VIEW_PLAYER);
 }
 
 /* render_hud_camera_status (0x801D4F28) for the local player, in player 2's spot (the bottom right,
@@ -67,7 +67,7 @@ void hud_camera_status(void) {
     render_hud_tex_lut(0x11A, CAMERA_STATUS_Y, lut[0]);
     switch (status & 7) {
         case 1:
-            render_hud_tex_lut(0x12A, CAMERA_STATUS_Y, LOCAL_PLAYER == 0 ? lut[1] : lut[6]);
+            render_hud_tex_lut(0x12A, CAMERA_STATUS_Y, VIEW_PLAYER == 0 ? lut[1] : lut[6]);
             break;
         case 2:
             render_hud_tex_lut(0x12A, CAMERA_STATUS_Y, lut[2]);

@@ -23,7 +23,7 @@ static u8 scratch_node[SWITCH_NODE_SIZE];
 
 static u32 drawn_player(void) {
 #ifdef LOCAL_PLAYER
-    return LOCAL_PLAYER;
+    return VIEW_PLAYER;
 #else
     return gSplitscreenView; /* the half render_game is drawing; it flips the flag afterwards */
 #endif

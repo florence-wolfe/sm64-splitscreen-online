@@ -21,3 +21,6 @@ void net_pass(OSContPad local, OSContPad pads[2], u32 pass);
 
 /* Call with each logic tick's state hash. */
 void net_check_sum(u16 tick, u32 hash);
+
+/* A player's name, as their app sent it (upper case, at most 6 characters; empty from an older app). */
+const char *net_player_name(u32 player);

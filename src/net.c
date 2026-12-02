@@ -8,7 +8,7 @@
 #include "view.h"
 
 /* Both consoles must agree on this (checked when they connect). */
-#define NET_PROTOCOL 3
+#define NET_PROTOCOL 4
 #define REMOTE_PLAYER (1 - LOCAL_PLAYER)
 
 /* Inputs are kept by pass in rings this long. The other console can be up to the input delay ahead,
@@ -52,6 +52,8 @@ static int have_peer_hello;
 u32 net_local_player;
 static int have_role;
 static char connected_text[] = "CONNECTED TO ......";
+/* Both players' names, from NET_ROLE. */
+static char player_names[2][NAME_LENGTH + 1];
 
 static void spin(void) {
     u32 start = cpu_count();
@@ -99,14 +101,20 @@ static void receive(void) {
         } else if (msg.type == NET_ROLE) {
             net_local_player = msg.player;
             have_role = 1;
-            const u8 *name = (const u8 *)&msg + NET_ROLE_NAME;
-            char *to = connected_text + sizeof("CONNECTED TO ") - 1;
-            u32 length = 0;
-            while (length < NAME_LENGTH && name[length] != 0) {
-                to[length] = name[length];
-                length++;
+            for (u32 own = 0; own < 2 && net_local_player <= 1; own++) { /* connect() refuses others */
+                const u8 *name = (const u8 *)&msg + (own ? NET_ROLE_OWN_NAME : NET_ROLE_NAME);
+                char *to = player_names[own ? LOCAL_PLAYER : REMOTE_PLAYER];
+                u32 length = 0;
+                while (length < NAME_LENGTH && name[length] != 0) {
+                    to[length] = name[length];
+                    length++;
+                }
+                to[length] = 0;
             }
-            to[length] = 0;
+            char *to = connected_text + sizeof("CONNECTED TO ") - 1;
+            const char *from = player_names[REMOTE_PLAYER];
+            while ((*to++ = *from++) != 0) {
+            }
         } else {
             isv_printf("net: unexpected message type %u\n", msg.type);
         }
@@ -180,6 +188,10 @@ static void connect(void) {
     isv_printf("net: player %u, %s (player %u), input delay %u\n", LOCAL_PLAYER + 1, connected_text,
                REMOTE_PLAYER + 1, input_delay);
     notice_show(connected_text, CONNECTED_PASSES);
+}
+
+const char *net_player_name(u32 player) {
+    return player_names[player];
 }
 
 u32 net_connect(void) {

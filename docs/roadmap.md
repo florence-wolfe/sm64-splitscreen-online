@@ -35,6 +35,21 @@ within a region, noticeable across continents. Rollback netcode would hide it by
 ticks of logic in one frame; that probably doesn't fit in the 10-15 ms of idle time
 per pass measured in Ares, but measure it before ruling it out.
 
+## Game modes (the `modes` branch)
+
+Done in Ares (`LOCAL=1 VIEW=1`, and over netplay between two Ares with simulated latency and loss,
+identical through a whole game): HORSE from its button on the file select screen, on its own save,
+with the warm-up vote, picking a star, the runner's ready check, timed runs, the waiting player parked, both screens
+following the runner, letters by the players' names, and back to the title screen at the end. A scripted game (`-DMODES_TEST`) goes through
+every rule.
+
+Next:
+
+- Try it on a console from the SD card (`LOCAL=1`) and between two computers.
+- In split-screen `LOCAL=1` builds the waiting player's half shows their own camera, up in the sky where
+  they're parked; it should follow the runner too.
+- More modes.
+
 ## Later: snapshot resync
 
 One console sends its game state to the other, which loads it and carries on in lockstep. The object

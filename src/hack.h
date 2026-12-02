@@ -97,3 +97,27 @@ void *level_script_execute(void *cmd);
 void render_game(void);
 /* Submits the frame's display list and waits on the previous frame and vblank. */
 void display_and_vsync(void);
+
+/* Levels, warps and the save (docs/hack-notes.md, "Levels, warps, stars and deaths"). */
+#define PLAY_MODE_NORMAL 0
+#define PLAY_MODE_CHANGE_AREA 3
+#define PLAY_MODE_CHANGE_LEVEL 4
+extern s16 sCurrPlayMode;
+void set_play_mode(s16 mode);
+/* Sets sWarpDest. With PLAY_MODE_CHANGE_LEVEL set at once, the level changes on the next update. */
+void initiate_warp(s16 level, s16 area, s16 node, s32 arg);
+/* u8 type, level, area, node; u32 arg. A warp into the level being played is typed "same area" (3) or
+ * "change area" (2), which reloads the level without spawning the Mario objects again
+ * (init_mario_after_warp only spawns them for "change level"). */
+#define WARP_TYPE_CHANGE_LEVEL 1
+extern u8 sWarpDest[8];
+extern s16 gCurrLevelNum;
+extern s16 gCurrActNum;
+/* Set before a level change, lvl_set_current_level skips the act select. */
+extern u8 sWarpCheckpointActive;
+extern s16 sDelayedWarpOp;
+u16 random_u16(void);
+/* Vanilla's layout: 4 files of 2 copies of 0x38 bytes, then the menu data. */
+#define SAVE_BUFFER_SIZE 0x200
+extern u8 gSaveBuffer[SAVE_BUFFER_SIZE];
+extern u8 gSaveFileModified;

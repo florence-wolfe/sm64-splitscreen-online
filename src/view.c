@@ -17,7 +17,7 @@ void view_before_render(void) {
     if (area == 0) {
         return;
     }
-    void *local_camera = *(void **)(area + (LOCAL_PLAYER == 0 ? AREA_CAMERA_P1 : AREA_CAMERA_P2));
+    void *local_camera = *(void **)(area + (VIEW_PLAYER == 0 ? AREA_CAMERA_P1 : AREA_CAMERA_P2));
     /* render_game's full-screen path draws the area's camera (its split path copies the drawn view's
      * camera there first), and the scene's camera node takes its position from the Lakitu state of
      * gCamera's player (update_graph_node_camera, 0x8018933C). Both point at the last camera the

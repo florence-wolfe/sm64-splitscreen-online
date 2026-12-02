@@ -25,6 +25,20 @@ static const struct step script[] = {
 #define INTRO_B_TO 2340
 #define INTRO_B_EVERY 40
 
+#ifdef MODES_TEST
+/* HORSE test (LOCAL=1 or NET=1 builds with EXTRA_CFLAGS=-DMODES_TEST; src/modes.c clicks the HORSE button
+ * and moves the runners): Start at the title; once HORSE is up, B twice, which vetoes the first warm-up
+ * star for both players; then A now and then, which accepts the next, readies the runner, moves on
+ * from messages and starts the star the setter is on. */
+#define MODES_B_AT 640
+#define MODES_A_FROM 700
+#ifdef MODES_TEST_SLOW
+#define MODES_A_EVERY 200 /* messages stay up their full time, for screenshots */
+#else
+#define MODES_A_EVERY 50
+#endif
+#endif
+
 /* Steps can overlap: their buttons combine, and the stick comes from whichever step sets one. The real
  * controller is ignored entirely, so a keypress in an Ares window can't change a test run. */
 void autoplay_apply(OSContPad *pad, u32 pass) {
@@ -39,8 +53,20 @@ void autoplay_apply(OSContPad *pad, u32 pass) {
             }
         }
     }
+#ifdef MODES_TEST
+    /* Only Start from the script: HORSE replaces the rest. */
+    out.button &= BTN_START;
+    out.stick_x = out.stick_y = 0;
+    if (pass >= MODES_A_FROM && (pass - MODES_A_FROM) % MODES_A_EVERY < 2) {
+        out.button |= BTN_A;
+    }
+    if (pass - MODES_B_AT < 2 || pass - (MODES_B_AT + 20) < 2) {
+        out.button |= BTN_B;
+    }
+#else
     if (pass >= INTRO_B_FROM && pass < INTRO_B_TO && (pass - INTRO_B_FROM) % INTRO_B_EVERY < 2) {
         out.button |= BTN_B;
     }
+#endif
     *pad = out;
 }

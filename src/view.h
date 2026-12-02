@@ -12,6 +12,15 @@ extern u32 net_local_player;
 #define LOCAL_PLAYER net_local_player
 #endif
 
+/* Whose camera and HUD this console shows: its own player's, or in game modes the runner's
+ * (src/modes.c). */
+#ifdef MODES
+#include "modes.h"
+#define VIEW_PLAYER modes_view_player(LOCAL_PLAYER)
+#else
+#define VIEW_PLAYER LOCAL_PLAYER
+#endif
+
 /* Call right before and right after render_game. Do nothing in split-screen builds. */
 void view_before_render(void);
 void view_after_render(void);

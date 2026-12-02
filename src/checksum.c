@@ -1,6 +1,7 @@
 #include "checksum.h"
 #include "hack.h"
 #include "isviewer.h"
+#include "modes.h"
 #include "net.h"
 
 #define MARIO_STATE_SIZE 0xE8
@@ -43,6 +44,12 @@ void checksum_report(void) {
     u32 mario = hash_words(0x811C9DC5, gMarioStates, 2 * MARIO_STATE_SIZE);
     /* Each player's room (src/room.c), which object logic reads; part of the players' state. */
     mario = hash_words(mario, (const u8 *)gMarioCurrentRooms, sizeof(gMarioCurrentRooms));
+#ifdef MODES
+    /* Game modes' rules state (src/modes.c), which decides warps and who plays. */
+    u32 modes_bytes;
+    const void *modes = modes_state(&modes_bytes);
+    mario = hash_words(mario, modes, modes_bytes);
+#endif
     u32 objects = 0x811C9DC5;
     u32 active = 0;
     for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {

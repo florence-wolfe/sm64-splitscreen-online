@@ -48,3 +48,27 @@ osViSwapBuffer           = 0x8020B930;
 gPhysicalFrameBuffers    = 0x80223250;
 osViBlack                = 0x8020B270;
 gSegmentTable            = 0x80223720;
+/* Levels, warps and the save, for game modes (src/modes.c). */
+initiate_warp            = 0x80155594;
+sWarpDest                = 0x80223570;
+set_play_mode            = 0x80154650;
+random_u16               = 0x8028C748;
+gCurrLevelNum            = 0x80215DFC;
+gCurrActNum              = 0x80223E28;
+sWarpCheckpointActive    = 0x80215930;
+sCurrPlayMode            = 0x80223560;
+sDelayedWarpOp           = 0x8022357A;
+gSaveBuffer              = 0x800A9700;
+gSaveFileModified        = 0x802237C5;
+fade_into_special_warp   = 0x80154688;
+play_sound               = 0x802069B0;
+gGlobalSoundSource       = 0x8021B220;
+spawn_object_rel_with_rot = 0x8019F2D0;
+get_str_x_pos_from_center = 0x801CC1E8;
+print_generic_string     = 0x801CB4FC;
+/* The file select screen's code and data (loaded at 0x8041E000 with Goddard's). */
+check_main_menu_clicked_buttons = 0x8042104C;
+check_clicked_button     = 0x8041EBE0;
+sSelectedButtonID        = 0x80446CC0;
+sSelectedFileNum         = 0x80446CFC;
+create_dl_ortho_matrix   = 0x801CB27C;

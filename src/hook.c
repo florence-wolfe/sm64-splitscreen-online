@@ -3,7 +3,9 @@
 #include "autoplay.h"
 #include "checksum.h"
 #include "hack.h"
+#include "modes.h"
 #include "net.h"
+#include "notice.h"
 #include "perf.h"
 #include "render_state.h"
 #include "replay.h"
@@ -67,6 +69,9 @@ void hook_controller_read(OSContPad *pads) {
     history[head] = pads[0];
     head = (head + 1) % MIRROR_DELAY_FRAMES;
 #endif
+#ifdef MODES
+    modes_pass(pads);
+#endif
 }
 
 void *hook_level_script_execute(void *cmd) {
@@ -92,6 +97,9 @@ void hook_render_game(void) {
     render_state_save();
 #endif
     render_game();
+#ifdef MODES
+    modes_draw();
+#endif
 #ifndef REALTIME_TICKS
     render_state_restore();
 #endif

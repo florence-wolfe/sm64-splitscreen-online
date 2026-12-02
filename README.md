@@ -26,7 +26,9 @@ Not on hardware yet. What works, in Ares:
 - **On screen, in the HUD font:** "WAITING TO CONNECT" at power-on, "WAITING FOR PLAYER N" while a
   pass waits for the other console, then "CONNECTED TO NAME" for 3 seconds.
 - **Stand-in for the other console** in non-`NET` builds: player 2 replays player 1's input from 15
-  passes earlier.
+  passes earlier (not in `LOCAL=1` builds, where controller 2 plays player 2).
+- **Game modes** (`NET=1` and `LOCAL=1` builds, on the `modes` branch): **HORSE**, from its own button
+  on the file select screen, takes turns at stars: see [Game modes](#game-modes).
 
 Next: the SummerCart64 USB link on real hardware (the ROM runs on a console; the USB link isn't tried
 yet), then a release. [docs/roadmap.md](docs/roadmap.md) has the plan, including the stretch
@@ -82,12 +84,17 @@ library, because our code runs inside a libultra game. Other options:
   `LINK=sc64` builds it for a real console on a SummerCart64 (`.../net-sc64/`), linked over USB to
   `sm64-online --sc64`; not tried on hardware yet.
 - `LOCAL=1` plays on one console or in one Ares, without the network or the 15-pass mirror: player 2
-  plays from controller 2, as in Kaze's hack (`.../local/`, with `VIEW=` too).
+  plays from controller 2, as in Kaze's hack (`.../local/`), with the game modes and without Kaze's
+  credit on the title screen. `LOCAL=1 VIEW=1`
+  (`.../local/view1/`) suits HORSE: one full-screen view, which follows whoever is running.
 - `FIXED_TICKS=0` keeps Kaze's real-time logic scheduling, for comparison (`.../realtime/`).
 - `EXTRA_CFLAGS=...` for one-off diagnostics (rebuild from clean): `-DPERF_DETAIL_FROM=N
   -DPERF_DETAIL_TO=M` prints one line per pass in that range, `-DCHECKSUM_DUMP_TICK=N` dumps both
   MarioStates at tick N, `-DRENDER_WRITE_CHECK` reports drawing that changes an object
-  (`renderwrite` lines; there should be none).
+  (`renderwrite` lines; there should be none). `-DMODES_TEST` with `AUTOPLAY=1` and `LOCAL=1` (or
+  `NET=1`) clicks HORSE on the file select screen and plays a scripted game through every rule
+  (`src/modes.c`, `src/autoplay.c`); add `-DMODES_TEST_SLOW` to leave each message up its full time,
+  for screenshots.
 
 ## Testing
 
@@ -102,7 +109,8 @@ Tools:
 - `tools/run_ares.sh ROM SECONDS OUTDIR [SECOND...]` runs a ROM in Ares unthrottled with its window
   moved to the second display, saves the log, and screenshots only the Ares window. The run ends after
   SECONDS, when Ares is closed, or at logic tick N with `STOP_AT_TICK=N`; `SHOT_AT_TICKS="N ..."`
-  screenshots at those ticks.
+  screenshots at those ticks, and `SHOT_ON=REGEX` a moment (`SHOT_DELAY`, 0.3 s) after each log line
+  that matches it (game modes log `horse: chosen`, `horse: show N`, `horse: pick` and `horse: run ...`).
 - `tools/compare_sums.py LOG1 LOG2` reports the first tick at which two runs diverge. For lockstep,
   `VIEW=1` and `VIEW=2` runs of the same input must not diverge.
 - `tools/online_test.sh ROM SECONDS OUTDIR [sm64-online option...]` plays a `NET=1` ROM against itself
@@ -134,6 +142,49 @@ and gets a room code; the other player types it in to join as player 2; the host
 - If the connection drops mid-game, both games freeze with "WAITING FOR PLAYER N" on screen and the
   apps keep trying for up to 5 minutes; the games carry on when they get through. Closing Ares or the
   app on either computer ends the game (Ares accepts its debug client only once).
+
+## Game modes
+
+On the `modes` branch, `NET=1` and `LOCAL=1` builds have game modes. The file select screen has a
+fourth button, HORSE, next to SCORE, COPY and ERASE (where vanilla has its sound button). Picking a
+file plays Kaze's game, where both players play at once, as before.
+
+**HORSE** is the basketball game with a star's time as the shot. Mario collects L-U-I-G-I and Luigi
+M-A-R-I-O; five letters lose.
+
+1. Warm-up: a random star (one of the 15 courses' six act stars). Each player accepts it (A) or vetoes
+   it (B); once either accepts, it's the warm-up star, and if both veto, another comes up. Mario runs
+   it, then Luigi; the faster sets the first star (a coin toss on a tie, or if neither gets it). No
+   letters.
+2. Each round the setter picks a course (up and down) and star (left and right) and runs it first; the
+   other player then runs the same star to match the time.
+3. Before every run the runner presses A when ready; the ready check shows the star and, for the
+   second run, the time to beat.
+
+| The setter's run | The other player's run | Letter | Sets the next star |
+|---|---|---|---|
+| Dies or fails | Doesn't run | None | The other player |
+| Gets the star in time T | Slower than T, dies or fails | The other player | The setter |
+| Gets the star in time T | Exactly T (to the 1/30 s tick) | None | The setter |
+| Gets the star in time T | Faster than T | None | The other player |
+
+A run starts when the course has loaded (no act select, no course intro) and ends when the runner grabs
+a star or dies. Grabbing a different star, Exit Course from the pause menu, or leaving the course
+fails. HORSE plays on a save of its own, in file A's place in memory only (never written to the
+cartridge): no stars, every cap switch pressed. So every star can be played, and two consoles start
+alike whatever their own saves hold. Every run starts from it with full health, and a round's two runs
+start from the same random seed. While one player runs, the other is taken out of the level, and both
+screens follow the runner. The time runs at the bottom right, by the camera icon, and both players'
+letters stay at the bottom left, by their names (online, the names they connected with; otherwise
+MARIO and LUIGI). Messages stop the game and wait for a player to press A; they sit on a translucent
+box, and stars' names are in the game's own text font, from its own list. L while a star is being
+picked asks whether to quit. When HORSE ends, the game goes back to the title screen with the player's
+own save. The warm-up star and coin toss come from HORSE's own random numbers, seeded from both players'
+inputs since power-on.
+
+In `LOCAL=1` builds either controller plays whoever's turn it is, and a controller whose player has
+voted votes for the other player too, so one person can try it alone.
+Single-view builds (`VIEW=`, `NET=1`) put the power meter back at the top centre, as vanilla has it.
 
 ## How it works
 

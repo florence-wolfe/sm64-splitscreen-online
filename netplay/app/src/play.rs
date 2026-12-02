@@ -87,6 +87,8 @@ pub struct Setup {
     pub sim: Simulation,
     /// A real console on a SummerCart64 instead of Ares; its log (IS-Viewer) goes to `isv_log`.
     pub sc64: bool,
+    /// The cartridge's serial port; None finds it.
+    pub sc64_port: Option<String>,
     pub isv_log: Option<std::path::PathBuf>,
 }
 
@@ -100,7 +102,7 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
             Some(path) => Some(Box::new(std::fs::File::create(path).map_err(|e| format!("Can't write {}: {e}", path.display()))?)),
             None => None,
         };
-        let sc64 = Sc64::open(isv)?;
+        let sc64 = Sc64::open(setup.sc64_port.as_deref(), isv)?;
         log(ui, "SummerCart64 found. Waiting for the game: start it from the SD card.");
         Box::new(sc64)
     } else {

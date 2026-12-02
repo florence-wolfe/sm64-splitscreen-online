@@ -13,7 +13,8 @@
 //!        sm64-online join [CODE --server URL] [options]
 //! options: --server URL (the room server; --yes: accept the first guest), --name NAME, --ares-port N (9123), --port N (UDP, 46464), --delay N (host: input delay
 //! instead of the one from the ping), --sc64 (a real console on a SummerCart64, the ROM booted from its
-//! SD card, instead of Ares), --isv-log PATH (with --sc64: where the console's log goes); for
+//! SD card, instead of Ares), --sc64-port PATH (the cartridge's serial port, if the one found is wrong;
+//! implies --sc64), --isv-log PATH (with --sc64: where the console's log goes); for
 //! tests: --sim-latency-ms N, --sim-jitter-ms N, --sim-loss P, --seed N
 
 mod console;
@@ -62,6 +63,7 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> (Setup, bool) {
         delay: None,
         sim: Simulation::default(),
         sc64: false,
+        sc64_port: None,
         isv_log: None,
     };
     let mut yes = false;
@@ -87,6 +89,10 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> (Setup, bool) {
             "--sim-loss" => setup.sim.loss = number(),
             "--seed" => setup.sim.seed = number() as u64,
             "--isv-log" => setup.isv_log = Some(value.clone().into()),
+            "--sc64-port" => {
+                setup.sc64 = true;
+                setup.sc64_port = Some(value.clone());
+            }
             _ => usage(&format!("unknown option {flag}")),
         }
     }

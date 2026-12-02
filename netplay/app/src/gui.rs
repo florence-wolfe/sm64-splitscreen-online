@@ -140,6 +140,8 @@ struct Settings {
     port: String,
     /// The room server's address; empty to swap player codes.
     server: String,
+    /// The SummerCart64's serial port; empty to find it.
+    sc64_port: String,
 }
 
 impl Settings {
@@ -155,11 +157,12 @@ impl Settings {
             name: play::player_name(&get("name", crate::default_name())),
             port: get("port", DEFAULT_APP_PORT.to_string()),
             server: get("server", DEFAULT_SERVER.into()),
+            sc64_port: get("sc64_port", String::new()),
         }
     }
 
     fn save(&self, storage: &mut dyn eframe::Storage) {
-        for (key, value) in [("name", &self.name), ("port", &self.port), ("server", &self.server)] {
+        for (key, value) in [("name", &self.name), ("port", &self.port), ("server", &self.server), ("sc64_port", &self.sc64_port)] {
             storage.set_string(key, value.clone());
         }
     }
@@ -304,6 +307,7 @@ impl App {
             delay: None,
             sim: Simulation::default(),
             sc64: true,
+            sc64_port: (!self.settings.sc64_port.is_empty()).then(|| self.settings.sc64_port.clone()),
             isv_log: None,
         };
         let (to_app, from_game) = mpsc::channel();
@@ -535,6 +539,15 @@ impl App {
             ui.add(egui::TextEdit::singleline(&mut self.settings.server).desired_width(f32::INFINITY).margin(FIELD_MARGIN));
             caption(ui, "UDP PORT");
             ui.add(egui::TextEdit::singleline(&mut self.settings.port).desired_width(120.0).margin(FIELD_MARGIN));
+            caption(ui, "SUMMERCART64 PORT");
+            let chosen = &mut self.settings.sc64_port;
+            let shown = if chosen.is_empty() { "Automatic".to_string() } else { chosen.clone() };
+            egui::ComboBox::from_id_salt("sc64_port").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
+                ui.selectable_value(chosen, String::new(), "Automatic");
+                for port in crate::sc64::usb_ports() {
+                    ui.selectable_value(chosen, port.clone(), port);
+                }
+            });
         });
     }
 

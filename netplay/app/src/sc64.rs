@@ -28,6 +28,30 @@ const CONFIG_ISV_ADDRESS: u32 = 4;
 const ISV_OFFSET: u32 = 0x03FF_0000;
 const RESET_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+/// The port's timeout, which serialport uses for writes (reads only take what has arrived). Windows
+/// returns a write that times out as having written nothing.
+const WRITE_TIMEOUT: Duration = Duration::from_millis(100);
+/// How long a packet may take to go out before the console counts as lost: a USB hiccup is a stutter.
+const WRITE_GIVE_UP: Duration = Duration::from_secs(1);
+
+/// Writes all of `data`, retrying writes that take nothing or time out (a Windows player lost the
+/// console to "failed to write whole buffer" when the port's 1 ms timeout was also the write's) until
+/// `give_up` has passed.
+fn write_fully(port: &mut dyn Write, data: &[u8], give_up: Duration) -> std::io::Result<()> {
+    let start = Instant::now();
+    let mut done = 0;
+    while done < data.len() {
+        match port.write(&data[done..]) {
+            Ok(n) => done += n,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock) => {}
+            Err(e) => return Err(e),
+        }
+        if done < data.len() && start.elapsed() > give_up {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("wrote {done} of {} bytes", data.len())));
+        }
+    }
+    Ok(())
+}
 /// Tries at resetting the link and identifying the cartridge: the first sometimes gets no answer (the
 /// first console-to-Ares game), and the next does.
 const OPEN_ATTEMPTS: u32 = 3;
@@ -64,10 +88,19 @@ fn parse_packets(buffer: &mut Vec<u8>) -> Result<Vec<Packet>, String> {
     Ok(packets)
 }
 
-/// The SummerCart64's serial port, by its USB ids and name.
-fn find() -> Result<String, String> {
+/// The cartridge's ports, likeliest first. A Mac can list one cartridge more than once: with FTDI's
+/// driver installed beside Apple's, the port named after the cartridge's serial number answers, while
+/// Apple's (usbserial-N) didn't (sc64deployer got "invalid data" there too). So call-out ports (cu,
+/// which don't wait for a carrier) named after the cartridge come first.
+fn rank_ports(mut ports: Vec<String>) -> Vec<String> {
+    ports.sort_by_key(|name| (!name.contains("/cu."), !name.contains("SC64")));
+    ports
+}
+
+/// The SummerCart64's serial ports, by its USB ids and name, likeliest first.
+fn find() -> Result<Vec<String>, String> {
     let ports = serialport::available_ports().map_err(|e| format!("Can't list serial ports: {e}"))?;
-    let mut found: Vec<String> = ports
+    let found: Vec<String> = ports
         .into_iter()
         .filter(|p| match &p.port_type {
             SerialPortType::UsbPort(usb) => {
@@ -79,9 +112,17 @@ fn find() -> Result<String, String> {
         })
         .map(|p| p.port_name)
         .collect();
-    // macOS lists each device twice; the call-out device (cu) doesn't wait for a carrier.
-    found.sort_by_key(|name| !name.contains("/cu."));
-    found.into_iter().next().ok_or_else(|| "No SummerCart64 found: is it plugged in, with the console on?".into())
+    if found.is_empty() {
+        return Err("No SummerCart64 found: is it plugged in, with the console on?".into());
+    }
+    Ok(rank_ports(found))
+}
+
+/// Every USB serial port, likeliest first, for choosing the cartridge's by hand (Settings, --sc64-port)
+/// when the automatic choice gets it wrong.
+pub fn usb_ports() -> Vec<String> {
+    let ports = serialport::available_ports().unwrap_or_default();
+    rank_ports(ports.into_iter().filter(|p| matches!(p.port_type, SerialPortType::UsbPort(_))).map(|p| p.port_name).collect())
 }
 
 pub struct Sc64 {
@@ -107,11 +148,37 @@ fn io(e: impl std::fmt::Display) -> String {
 }
 
 impl Sc64 {
-    /// Opens the cartridge's port, resets the USB link, and turns IS-Viewer forwarding (with the ROM write
-    /// it needs) on if there's a log for it, off if not.
-    pub fn open(isv: Option<Box<dyn Write + Send>>) -> Result<Sc64, String> {
-        let name = find()?;
-        let port = serialport::new(&name, 115_200).timeout(Duration::from_millis(1)).open().map_err(|e| format!("Can't open {name}: {e}"))?;
+    /// Opens the cartridge's port (`port`, or the first of its ports that answers), resets the USB link,
+    /// and turns IS-Viewer forwarding (with the ROM write it needs) on if there's a log for it, off if not.
+    pub fn open(port: Option<&str>, isv: Option<Box<dyn Write + Send>>) -> Result<Sc64, String> {
+        if let Some(name) = port {
+            return Sc64::open_port(name, isv).map_err(|(e, _)| format!("{e}. Check the SummerCart64 port in Settings."));
+        }
+        let ports = find()?;
+        let mut isv = isv;
+        let mut last_error = String::new();
+        for name in &ports {
+            match Sc64::open_port(name, isv.take()) {
+                Ok(sc64) => return Ok(sc64),
+                Err((e, back)) => {
+                    last_error = e;
+                    isv = back;
+                }
+            }
+        }
+        if ports.len() > 1 {
+            last_error += &format!(" (no answer on {}: choose the SummerCart64 port in Settings)", ports.join(", "));
+        }
+        Err(last_error)
+    }
+
+    /// Opens one port; on failure, the error and the log back for the next port.
+    #[allow(clippy::type_complexity)]
+    fn open_port(name: &str, isv: Option<Box<dyn Write + Send>>) -> Result<Sc64, (String, Option<Box<dyn Write + Send>>)> {
+        let port = match serialport::new(name, 115_200).timeout(WRITE_TIMEOUT).open() {
+            Ok(port) => port,
+            Err(e) => return Err((format!("Can't open {name}: {e}"), isv)),
+        };
         let mut sc64 = Sc64 {
             port,
             incoming: vec![],
@@ -132,16 +199,20 @@ impl Sc64 {
             match answer {
                 Ok(id) => break id,
                 Err(_) if attempt < OPEN_ATTEMPTS => attempt += 1,
-                Err(e) => return Err(e),
+                Err(e) => return Err((format!("{name}: {e}"), sc64.isv.take())),
             }
         };
         if id != b"SCv2" {
-            return Err(format!("{name} answers as {id:?}, not a SummerCart64 v2"));
+            return Err((format!("{name} answers as {id:?}, not a SummerCart64 v2"), sc64.isv.take()));
         }
         let logging = sc64.isv.is_some();
-        sc64.command(b'C', CONFIG_ROM_WRITE_ENABLE, u32::from(logging), &[])?;
-        sc64.command(b'C', CONFIG_ISV_ADDRESS, if logging { ISV_OFFSET } else { 0 }, &[])?;
-        Ok(sc64)
+        let configured = sc64
+            .command(b'C', CONFIG_ROM_WRITE_ENABLE, u32::from(logging), &[])
+            .and_then(|_| sc64.command(b'C', CONFIG_ISV_ADDRESS, if logging { ISV_OFFSET } else { 0 }, &[]));
+        match configured {
+            Ok(_) => Ok(sc64),
+            Err(e) => Err((e, sc64.isv.take())),
+        }
     }
 
     /// Resets the serial link (it can be out of step after an aborted transfer): DTR high until the
@@ -170,7 +241,7 @@ impl Sc64 {
         packet.extend_from_slice(&arg0.to_be_bytes());
         packet.extend_from_slice(&arg1.to_be_bytes());
         packet.extend_from_slice(data);
-        self.port.write_all(&packet).map_err(io)?;
+        write_fully(&mut self.port, &packet, WRITE_GIVE_UP).map_err(io)?;
         self.port.flush().map_err(io)
     }
 
@@ -197,16 +268,21 @@ impl Sc64 {
             if start.elapsed() > RESPONSE_TIMEOUT {
                 return Err(format!("The SummerCart64 didn't answer command {:?}", char::from(id)));
             }
+            std::thread::sleep(Duration::from_millis(1)); // reads don't wait
         }
     }
 
+    /// What has arrived, without waiting: the port's timeout is for writes, and the game's loop does the
+    /// waiting (on the network).
     fn read_packets(&mut self) -> Result<Vec<Packet>, String> {
         let waiting = self.port.bytes_to_read().map_err(io)? as usize;
-        let mut buf = vec![0u8; waiting.max(1)];
-        match self.port.read(&mut buf) {
-            Ok(n) => self.incoming.extend_from_slice(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(e) => return Err(io(e)),
+        if waiting > 0 {
+            let mut buf = vec![0u8; waiting];
+            match self.port.read(&mut buf) {
+                Ok(n) => self.incoming.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => return Err(io(e)),
+            }
         }
         parse_packets(&mut self.incoming)
     }
@@ -317,6 +393,51 @@ impl Link for Sc64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A port that takes nothing for its first `stalls` writes (as Windows reports a write that timed
+    /// out: Ok(0)), then a few bytes at a time.
+    struct Stalling {
+        stalls: u32,
+        got: Vec<u8>,
+    }
+
+    impl Write for Stalling {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.stalls > 0 {
+                self.stalls -= 1;
+                return Ok(0);
+            }
+            let n = data.len().min(5);
+            self.got.extend_from_slice(&data[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn writes_survive_a_port_that_stalls() {
+        // A Windows player lost the console to "failed to write whole buffer": a write timing out.
+        let mut port = Stalling { stalls: 3, got: vec![] };
+        let data: Vec<u8> = (0..44).collect();
+        write_fully(&mut port, &data, Duration::from_secs(1)).unwrap();
+        assert_eq!(port.got, data);
+        // A port that never takes anything is an error once the time is up.
+        let mut stuck = Stalling { stalls: u32::MAX, got: vec![] };
+        assert!(write_fully(&mut stuck, &data, Duration::from_millis(20)).is_err());
+    }
+
+    #[test]
+    fn the_port_named_after_the_cartridge_comes_first() {
+        // A Mac with FTDI's driver beside Apple's lists one cartridge twice; only the port named after
+        // its serial number answered (sc64deployer got "invalid data" from Apple's usbserial-2).
+        let ports = ["/dev/tty.usbserial-SC64AB12", "/dev/cu.usbserial-2", "/dev/cu.usbserial-SC64AB12", "/dev/tty.usbserial-2"];
+        let ranked = rank_ports(ports.iter().map(|p| p.to_string()).collect());
+        assert_eq!(ranked, ["/dev/cu.usbserial-SC64AB12", "/dev/cu.usbserial-2", "/dev/tty.usbserial-SC64AB12", "/dev/tty.usbserial-2"]);
+        // Elsewhere there is one port, with no such name.
+        assert_eq!(rank_ports(vec!["COM3".into()]), ["COM3"]);
+    }
 
     fn packet(token: &[u8; 3], id: u8, data: &[u8]) -> Vec<u8> {
         [&token[..], &[id], &(data.len() as u32).to_be_bytes(), data].concat()

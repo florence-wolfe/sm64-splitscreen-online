@@ -56,8 +56,12 @@ clicks Host, the other Join, and each window shows that player's code to send to
 field for theirs. Player codes hold the app's public IP address, so send them only to the other
 player.
 
-It's the same ROM either way: the app tells the console which player it plays when they connect. The
-USB link isn't tried on hardware yet.
+It's the same ROM either way: the app tells the console which player it plays when they connect.
+
+The app finds the cartridge's serial port by itself. A Mac with FTDI's driver installed beside Apple's
+lists the cartridge twice, and only one port answers (the one named after the cartridge's serial
+number, which the app tries first); if the app still picks the wrong one, choose the port under
+**SummerCart64 port** in Settings, or pass `--sc64-port PATH` on the command line.
 
 If the connection drops mid-game, both games freeze and the apps keep trying for up to 5 minutes.
 
@@ -70,7 +74,8 @@ sm64-online join CODE --server URL
 sm64-online host                           # or join: prints a player code, reads the other's
 ```
 
-Add `--sc64` for a console on a SummerCart64 instead. Ares accepts its debug connection once per
+Add `--sc64` for a console on a SummerCart64 instead (`--sc64-port PATH` to name its serial port, and
+`--isv-log PATH` for the console's log). Ares accepts its debug connection once per
 launch, so restart it for each game. `../tools/online_test.sh` plays a game between two Ares instances
 this way, all on one computer (in a room with `ROOM_SERVER=URL`, by player codes without).
 

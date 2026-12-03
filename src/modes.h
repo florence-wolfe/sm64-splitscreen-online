@@ -15,5 +15,10 @@ void modes_draw(void);
 /* Whose camera and HUD a console that plays `local` shows: the runner's during a run. */
 u32 modes_view_player(u32 local);
 
+/* The player who alone plays the coming pass (a HORSE run, from the warp into its course), or -1: the
+ * other player's input isn't used then. Call before modes_pass; it depends only on the game state,
+ * so both consoles agree. */
+s32 modes_solo_player(void);
+
 /* The modes' state, for the state hash: the same on both consoles. */
 const void *modes_state(u32 *bytes);

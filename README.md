@@ -96,6 +96,7 @@ library, because our code runs inside a libultra game. Other options:
   (`src/modes.c`, `src/autoplay.c`); add `-DMODES_TEST_SLOW` to leave each message up its full time,
   for screenshots. `-DMODES_TEST -DMODES_TEST_CHOICES` instead works the pick screen with the stick and
   goes through the choices: 100 coins then another star, an act, TTC's clock, WDW's water, DDD's sub,
+  THI's tiny island,
   every star outside the main courses, Lakitu Skip and a Bowser course to the pipe, logging what each
   course has (`horse test:` lines).
 
@@ -172,9 +173,9 @@ M-A-R-I-O; five letters lose.
    - **Level as star**: the act the course loads as, by default the star's own (act 1 for 100 coins):
      WF as star 1 for star 3, without the bird, the cannon's Bob-omb and the fortress.
    - **Clock** (TTC: slow, fast, random or stopped, by default stopped), **water** (WDW: low, middle or
-     high, by default low) and **sub** (DDD: whether Bowser's sub is there, by default yes): what
-     entering through the castle's painting would have set, and DDD's sub until Bowser in the Fire Sea
-     is beaten.
+     high, by default low), **island** (THI: huge or tiny, by default huge) and **sub** (DDD: whether
+     Bowser's sub is there, by default yes): what entering through the castle's painting would have
+     set, and DDD's sub until Bowser in the Fire Sea is beaten.
 3. Before every run the runner presses A when ready; the ready check shows the star, the choices that
    aren't the star's usual ones and, for the second run, the time to beat.
 
@@ -196,7 +197,10 @@ grounds), and its time starts once Mario can move. HORSE plays on a save of its 
 cartridge): no stars, every cap switch pressed. So every star can be played, and two consoles start
 alike whatever their own saves hold. Every run starts from it with full health, and a round's two runs
 start from the same random seed. While one player runs, the other is taken out of the level, and both
-screens follow the runner. The time runs at the bottom right, by the camera icon, and both players'
+screens follow the runner. Online, a run has no input delay for the runner: their console plays it as
+offline and sends their input as it goes, and the other console replays it a moment later (it can be
+up to half a second behind before the runner's waits for it); the consoles go back to lockstep for the
+result. The time runs at the bottom right, by the camera icon, and both players'
 letters stay at the bottom left, by their names (online, the names they connected with; otherwise
 MARIO and LUIGI). Messages stop the game and wait for a player to press A; they sit on a translucent
 box, and stars' names are in the game's own text font, from its own list. L while a star is being
@@ -225,7 +229,9 @@ has every address and how it was found.
   room while drawing their view).
 - `src/render_state.c` undoes drawing's changes to objects' animation state (`oAnimState`), which
   would otherwise depend on which objects are on screen.
-- `src/net.c` is the lockstep: connecting, delaying and exchanging inputs, comparing state hashes.
+- `src/net.c` is the lockstep: connecting, delaying and exchanging inputs, comparing state hashes. In
+  passes only one player plays (HORSE runs, `modes_solo_player`), that player's console goes ahead
+  without delay and the other follows.
   It talks to the other console through `src/link.h`; `src/link_ares.c` is the Ares mailbox at
   `0x80270000`; `src/link_sc64.c` (`LINK=sc64`) is USB through a SummerCart64. `src/notice.c` draws the notices in the HUD font.
 - `netplay/` is the computer's side (see its README): the `sm64-online` app in Rust (rooms and player

@@ -8,7 +8,8 @@
  *   The setter can also pick the act the course loads as (WF's star 1 for its star 3, say), a second
  *   star to get after the 100-coin star (which doesn't end the run, as it doesn't leave the course),
  *   and what entering the course through the castle's painting would have set: TTC's clock, WDW's
- *   water, and whether DDD has Bowser's sub (gone once Bowser in the Fire Sea is beaten).
+ *   water, THI's island (which painting), and whether DDD has Bowser's sub (gone once Bowser in the
+ *   Fire Sea is beaten).
  * - The setter dies or fails: no letter, the other player sets next.
  * - The other player is slower, dies or fails: they get a letter, the setter keeps setting.
  * - The other player ties (to the tick): no letter, the setter keeps setting.
@@ -220,7 +221,7 @@ static u8 *mario(u32 player) {
  * and star 3) and the other player gets in the wrong order; then TTC stopped, WDW high, DDD without the
  * sub and with it, the Bowser and secret courses' first stars and the castle's five, each run logging
  * what the course has (TEST_LOG) and dying; then Lakitu Skip to the castle's door and BITDW to the
- * pipe, each a tie. */
+ * pipe, each a tie; then THI's tiny island. */
 #define O_ACTIVE_FLAGS 0x74
 #define O_INTERACT_TYPE 0x130
 #define O_BEHAVIOR 0x20C
@@ -268,6 +269,7 @@ static const struct {
     { 23, 20, TEST_LOG }, { 23, 30, TEST_DOOR }, { 23, 31, TEST_DOOR }, /* Lakitu Skip, the bridge's Lakitu */
     { 24, 30, TEST_DOOR }, { 24, 31, TEST_DOOR },                       /* a tie */
     { 25, 45, TEST_PIPE }, { 26, 45, TEST_PIPE }, /* BITDW to the pipe: a tie */
+    LOG_AND_DIE(27),                              /* THI's tiny island */
 #else
     { 1, 90, 3 }, { 2, 60, 3 },   /* warm-up: Luigi is faster and sets first */
     { 3, 60, 3 }, { 4, 90, 3 },   /* Mario is slower: a letter */
@@ -393,6 +395,7 @@ static const char *const test_picks[] = {
     "DR", "DR", "DR", "DR", /* the castle's stars 2-5 */
     "DR",                   /* Lakitu Skip */
     "LLLLLLLLLDR",          /* BITDW (16), to the pipe */
+    "LLLUR",                /* THI (13), the tiny island */
 };
 static u32 test_pick_screens, test_pick_pass;
 
@@ -481,6 +484,8 @@ static u32 random(u32 range) {
 
 #define STAR_100_COINS COURSE_STARS
 #define LEVEL_WDW 11
+#define LEVEL_THI 13
+#define THI_TINY 1 /* the tiny island's painting leads to area 2, the huge one's to area 1 */
 #define LEVEL_TTC 14
 #define LEVEL_DDD 23
 #define SUB_GONE 1
@@ -501,6 +506,7 @@ static const struct {
 } course_settings[] = {
     { LEVEL_TTC, 4, 3, "CLOCK", { "SLOW", "FAST", "RANDOM", "STOPPED" } }, /* gTTCSpeedSetting's values */
     { LEVEL_WDW, 3, 0, "WATER", { "LOW", "MIDDLE", "HIGH" } },
+    { LEVEL_THI, 2, 0, "ISLAND", { "HUGE", "TINY" } },
     { LEVEL_DDD, 2, 0, "SUB", { "YES", "NO" } },
 };
 /* WDW's water is low below 1382.4, high from 1600 (geo_wdw_set_initial_water_level). */
@@ -520,13 +526,15 @@ static int main_course(void) {
     return h.course <= MAIN_COURSES;
 }
 
-/* Where a star's run starts, what it grabs and what its save needs: a main course's from its entry. */
+/* Where a star's run starts, what it grabs and what its save needs: a main course's from its entry
+ * (THI's from the island's). */
 static struct extra_star goal(u8 star) {
     const struct course *course = &courses[h.course - 1];
     if (course->extra != 0) {
         return course->extra[star - 1];
     }
-    struct extra_star main = { star - 1, course->level, 1, COURSE_ENTRY_NODE, SETUP_PLAIN, 0 };
+    u8 area = course->level == LEVEL_THI && h.setting == THI_TINY ? 2 : 1;
+    struct extra_star main = { star - 1, course->level, area, COURSE_ENTRY_NODE, SETUP_PLAIN, 0 };
     return main;
 }
 
@@ -1492,6 +1500,11 @@ void modes_draw(void) {
 
 u32 modes_view_player(u32 local) {
     return h.horse && h.watch != 0xFF ? h.watch : local;
+}
+
+/* In WARP and RUN, modes_pass uses only the runner's pad. */
+s32 modes_solo_player(void) {
+    return h.horse && (h.state == WARP || h.state == RUN) ? h.runner : -1;
 }
 
 const void *modes_state(u32 *bytes) {

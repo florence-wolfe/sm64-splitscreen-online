@@ -5,7 +5,8 @@
 # With ROOM_SERVER=URL they meet in a room there instead (the host accepting the first guest), for
 # example a local one from `npx wrangler dev` in netplay/worker. Everything else runs on this computer. Logs go to OUTDIR/player1 and OUTDIR/player2 (ares.log, app.log);
 # compare the ares.logs with tools/compare_sums.py. STOP_AT_TICK and SHOT_AT_TICKS apply to both
-# instances (see tools/run_ares.sh). Build the apps first: cargo build --release in netplay/.
+# instances (see tools/run_ares.sh), and ARES_SETTINGS adds settings to both (for example
+# "--setting Video/Blocking=true" for real-time speed). Build the apps first: cargo build --release in netplay/.
 # usage: tools/online_test.sh ROM SECONDS OUTDIR [sm64-online option...]
 # for example --sim-latency-ms 20 --sim-jitter-ms 10 --sim-loss 0.05 (applied by both sides).
 set -euo pipefail
@@ -19,9 +20,9 @@ bin="$tools/../netplay/target/release"
 
 mkdir -p "$out/player1" "$out/player2"
 debug="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting DebugServer/Port"
-ARES_SETTINGS="$debug=9301" ARES_WINDOW_SLOT=0 "$tools/run_ares.sh" "$rom" "$seconds" "$out/player1" &
+ARES_SETTINGS="$debug=9301 ${ARES_SETTINGS:-}" ARES_WINDOW_SLOT=0 "$tools/run_ares.sh" "$rom" "$seconds" "$out/player1" &
 run1=$!
-ARES_SETTINGS="$debug=9302" ARES_WINDOW_SLOT=1 "$tools/run_ares.sh" "$rom" "$seconds" "$out/player2" &
+ARES_SETTINGS="$debug=9302 ${ARES_SETTINGS:-}" ARES_WINDOW_SLOT=1 "$tools/run_ares.sh" "$rom" "$seconds" "$out/player2" &
 run2=$!
 trap 'kill $run1 $run2 2>/dev/null || true' EXIT
 

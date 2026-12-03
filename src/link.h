@@ -14,6 +14,7 @@ enum net_msg_type {
     NET_ROLE = 5,  /* from this console's computer, before play: player is this console's player, the 6
                     * bytes from NET_ROLE_NAME the other player's name, and the 6 from NET_ROLE_OWN_NAME
                     * this console's player's (upper case, 0-padded) */
+    NET_SOLO_INPUT = 6, /* the input of a pass only this console's player plays, used at once (src/net.c) */
 };
 
 #define NET_ROLE_NAME 2
@@ -22,11 +23,11 @@ enum net_msg_type {
 struct net_msg {
     u8 type;
     u8 player;  /* ROLE: this console's player index */
-    u16 button; /* INPUT */
-    s8 stick_x; /* INPUT */
-    s8 stick_y; /* INPUT */
+    u16 button; /* INPUT, SOLO_INPUT */
+    s8 stick_x; /* INPUT, SOLO_INPUT */
+    s8 stick_y; /* INPUT, SOLO_INPUT */
     u16 unused;
-    u32 pass;   /* INPUT: the pass the input is for; SUM: the logic tick */
+    u32 pass;   /* INPUT, SOLO_INPUT: the pass the input is for; SUM: the logic tick */
     u32 value;  /* HELLO: protocol version; SUM: the state hash; START: the input delay */
 };
 

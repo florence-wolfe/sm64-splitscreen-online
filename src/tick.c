@@ -32,8 +32,8 @@ void tick_update_cameras(u8 *area) {
     update_player_camera(area, 1);
 }
 
-void tick_pace_frame(void) {
-    while (gNumVblanks - last_frame_vblank < VBLANKS_PER_PASS) {
+void tick_pace_frame(int hurry) {
+    while (!hurry && gNumVblanks - last_frame_vblank < VBLANKS_PER_PASS) {
         osRecvMesg(gGameVblankQueue, &gMainReceivedMesg, OS_MESG_BLOCK);
     }
     last_frame_vblank = gNumVblanks;

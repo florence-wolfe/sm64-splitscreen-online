@@ -3,6 +3,7 @@
 #include "cpu.h"
 #include "isviewer.h"
 #include "link.h"
+#include "modes.h"
 #include "notice.h"
 #include "perf.h"
 #include "view.h"
@@ -17,6 +18,13 @@
 _Static_assert(2 * NET_MAX_INPUT_DELAY + 1 <= INPUT_RING, "input ring too short for NET_MAX_INPUT_DELAY");
 /* Recent state hashes by tick, from both consoles, compared once both have arrived. */
 #define SUM_RING 32
+/* In a pass only one player plays (solo_pass), their console goes ahead of the other by at most this
+ * many passes, so that neither console's rings wrap before the other has read them. */
+#define SOLO_LEAD 16
+_Static_assert(SOLO_LEAD + NET_MAX_INPUT_DELAY < INPUT_RING && SOLO_LEAD < SUM_RING, "SOLO_LEAD too long");
+/* The console following a solo player catches up (net_hurry) from this many passes behind: fewer and
+ * its picture would jerk with the network's jitter. */
+#define SOLO_HURRY 3
 /* While waiting on the other console, the link is polled this often. */
 #define POLL_INTERVAL (CPU_COUNT_HZ / 4000) /* 0.25 ms */
 /* A wait this long says so on screen. */
@@ -39,6 +47,17 @@ struct sum_slot {
 
 static struct input_slot local_inputs[INPUT_RING];
 static struct input_slot remote_inputs[INPUT_RING];
+static struct input_slot solo_inputs[INPUT_RING]; /* the other console's, for passes only it plays */
+/* The latest pass the other console has sent its (lockstep) input for: its own pass plus the delay. */
+static u32 remote_seen;
+/* The current pass, whether this console is following a solo player in it, and since the last passes
+ * like that began: how many, the latest pass the solo player has sent, and how far behind it this
+ * console was at most (logged when they end). */
+static u32 current_pass;
+static int following;
+static u32 solo_passes;
+static u32 solo_latest;
+static u32 solo_most_behind;
 static struct sum_slot local_sums[SUM_RING];
 static struct sum_slot remote_sums[SUM_RING];
 static int connected;
@@ -79,8 +98,15 @@ static void compare_sums(u32 index) {
 static void receive(void) {
     struct net_msg msg;
     while (link_recv(&msg)) {
-        if (msg.type == NET_INPUT) {
-            struct input_slot *slot = &remote_inputs[msg.pass % INPUT_RING];
+        if (msg.type == NET_INPUT || msg.type == NET_SOLO_INPUT) {
+            int solo = msg.type == NET_SOLO_INPUT;
+            struct input_slot *slot = &(solo ? solo_inputs : remote_inputs)[msg.pass % INPUT_RING];
+            if (!solo && msg.pass > remote_seen) {
+                remote_seen = msg.pass;
+            }
+            if (solo && msg.pass > solo_latest) {
+                solo_latest = msg.pass;
+            }
             slot->pass = msg.pass;
             slot->valid = 1;
             slot->pad.button = msg.button;
@@ -202,9 +228,64 @@ u32 net_connect(void) {
     return input_delay;
 }
 
+static void send_input(u8 type, OSContPad pad, u32 pass) {
+    struct net_msg msg = { 0 };
+    msg.type = type;
+    msg.button = pad.button;
+    msg.stick_x = pad.stick_x;
+    msg.stick_y = pad.stick_y;
+    msg.pass = pass;
+    send(&msg);
+}
+
+#ifdef MODES
+/* A pass only `player` plays (src/modes.c: a HORSE run). Their console plays it at once with its
+ * controller's input, as offline, and sends that; the other console replays it as it arrives, a little
+ * behind, which only its picture shows. The other player's pad is empty on both. The leading console
+ * stays within SOLO_LEAD passes of the other, which the other's lockstep inputs place: both keep
+ * exchanging those, so the passes after the run have theirs. */
+static void solo_pass(OSContPad local, OSContPad pads[2], u32 pass, u32 player, u32 start) {
+    u32 drawn = 0;
+    if (player == LOCAL_PLAYER) {
+        while (remote_seen + SOLO_LEAD < pass + input_delay) {
+            wait_poll(start, &drawn);
+        }
+        pads[LOCAL_PLAYER] = local;
+        pads[LOCAL_PLAYER].errnum = 0;
+        send_input(NET_SOLO_INPUT, local, pass);
+    } else {
+        struct input_slot *slot = &solo_inputs[pass % INPUT_RING];
+        while (!(slot->valid && slot->pass == pass)) {
+            wait_poll(start, &drawn);
+        }
+        pads[REMOTE_PLAYER] = slot->pad;
+        slot->valid = 0;
+        following = 1;
+        if (solo_latest - pass > solo_most_behind) {
+            solo_most_behind = solo_latest - pass;
+        }
+    }
+    solo_passes++;
+    if (drawn != 0) {
+        notice_show(connected_text, CONNECTED_PASSES); /* the wait was long enough to show */
+    }
+}
+#endif
+
+int net_hurry(void) {
+    if (!following) {
+        return 0;
+    }
+    receive();
+    struct input_slot *ahead = &solo_inputs[(current_pass + SOLO_HURRY) % INPUT_RING];
+    return ahead->valid && ahead->pass == current_pass + SOLO_HURRY;
+}
+
 void net_pass(OSContPad local, OSContPad pads[2], u32 pass) {
     u32 start = cpu_count();
     net_connect();
+    current_pass = pass;
+    following = 0;
 
     u32 later = pass + input_delay;
     struct input_slot *slot = &local_inputs[later % INPUT_RING];
@@ -212,20 +293,21 @@ void net_pass(OSContPad local, OSContPad pads[2], u32 pass) {
     slot->valid = 1;
     slot->pad = local;
     slot->pad.errnum = 0;
-    struct net_msg msg = { 0 };
-    msg.type = NET_INPUT;
-    msg.button = local.button;
-    msg.stick_x = local.stick_x;
-    msg.stick_y = local.stick_y;
-    msg.pass = later;
-    send(&msg);
+    send_input(NET_INPUT, local, later);
 
     /* Nobody has input for the first input_delay passes. */
     OSContPad none = { 0 };
     pads[LOCAL_PLAYER] = none;
     pads[REMOTE_PLAYER] = none;
     receive();
-    if (pass >= input_delay) {
+    s32 solo = -1;
+#ifdef MODES
+    solo = modes_solo_player();
+    if (solo >= 0) {
+        solo_pass(local, pads, pass, solo, start);
+    }
+#endif
+    if (solo < 0 && pass >= input_delay) {
         pads[LOCAL_PLAYER] = local_inputs[pass % INPUT_RING].pad;
         struct input_slot *remote = &remote_inputs[pass % INPUT_RING];
         u32 drawn = 0;
@@ -237,6 +319,12 @@ void net_pass(OSContPad local, OSContPad pads[2], u32 pass) {
         }
         pads[REMOTE_PLAYER] = remote->pad;
         remote->valid = 0;
+    }
+    if (solo < 0 && solo_passes != 0) {
+        /* The first pass in lockstep again: the leading console has waited for the other to catch up. */
+        isv_printf("net: %u solo passes, at most %u behind; then waited %u ms\n", solo_passes,
+                   solo_most_behind, (cpu_count() - start) / (CPU_COUNT_HZ / 1000));
+        solo_passes = solo_most_behind = 0;
     }
     perf_add(PERF_NET, cpu_count() - start);
 }

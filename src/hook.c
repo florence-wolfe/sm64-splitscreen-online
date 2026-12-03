@@ -121,7 +121,11 @@ void hook_display_and_vsync(void) {
     u32 start = cpu_count();
     display_and_vsync();
 #ifndef REALTIME_TICKS
-    tick_pace_frame();
+    int hurry = 0;
+#ifdef NET
+    hurry = net_hurry();
+#endif
+    tick_pace_frame(hurry);
 #endif
     perf_add(PERF_VSYNC, cpu_count() - start);
 }

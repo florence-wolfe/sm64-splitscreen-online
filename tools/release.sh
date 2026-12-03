@@ -25,7 +25,7 @@ notes=$(cat <<'EOF'
 **To play** you need a console with a SummerCart64, the app for your computer, and your own Super Mario 64 (USA) ROM in `.z64` format (SHA-1 `9bef1128717f958171a4afac3ed78ee2bb4e86ce`).
 
 1. Apply `sm64-online.bps` to the ROM with any BPS patcher, such as [ROM Patcher JS](https://www.marcrobledo.com/RomPatcher.js/) or Floating IPS, and put the result on the SummerCart64's SD card.
-2. Download the app: `sm64-online-macos-arm64.tar.gz` (Apple Silicon Macs: the first time, right-click the program and choose Open), `sm64-online-windows-x64.zip`, or `sm64-online-linux-x64.tar.gz` (also the Steam Deck).
+2. Download the app: `sm64-online-macos-arm64.zip` (Apple Silicon Macs: unzip it and open SM64 Splitscreen Online; the first time, right-click it and choose Open), `sm64-online-windows-x64.zip`, or `sm64-online-linux-x64.tar.gz` (also the Steam Deck).
 3. Start the game from the SD card with the cartridge's USB plugged into the computer, open the app, and host or join.
 EOF
 )

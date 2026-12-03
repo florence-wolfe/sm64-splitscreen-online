@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>SM64 Splitscreen Online</string>
+    <key>CFBundleDisplayName</key>
+    <string>SM64 Splitscreen Online</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.florence-wolfe.sm64-online</string>
+    <key>CFBundleIconFile</key>
+    <string>SM64Online</string>
+    <key>CFBundleExecutable</key>
+    <string>sm64-online</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__VERSION__</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <!-- The app sends to the other player's home-network address too, in case both are on one network. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>SM64 Splitscreen Online connects straight to the other player's computer, which can be on your network.</string>
+</dict>
+</plist>

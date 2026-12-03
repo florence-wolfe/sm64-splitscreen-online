@@ -11,6 +11,10 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 const TITLE: &str = "SM64 Splitscreen Online";
+/// The window's icon (its title bar, and the taskbar on Windows and Linux): packaging/icon.png at
+/// 128x128 as raw RGBA, from `magick packaging/icon.png -resize 128x128 -depth 8 rgba:packaging/icon-128.rgba`.
+const ICON: &[u8] = include_bytes!("../../packaging/icon-128.rgba");
+const ICON_SIZE: u32 = 128;
 const LOG_LINES: usize = 500;
 /// The window's width; its height follows what's in it.
 const WIDTH: f32 = 440.0;
@@ -43,7 +47,11 @@ const SYSTEM_FONTS: [&str; 4] = [
 
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(TITLE).with_inner_size([WIDTH, 420.0]).with_resizable(false),
+        viewport: egui::ViewportBuilder::default()
+            .with_title(TITLE)
+            .with_inner_size([WIDTH, 420.0])
+            .with_resizable(false)
+            .with_icon(egui::IconData { rgba: ICON.to_vec(), width: ICON_SIZE, height: ICON_SIZE }),
         ..Default::default()
     };
     eframe::run_native(

@@ -23,8 +23,14 @@ serialport needs libudev (`libudev-dev` on Debian and Ubuntu).
 GitHub Actions (`.github/workflows/build.yml`) tests and builds the app for macOS (Apple Silicon),
 Windows and Linux on every push, and adds the builds to the release for each tag like `v0.1.0`
 (`../tools/release.sh` makes the release, with the ROM patch).
-macOS stops a downloaded program that isn't signed: right-click it and choose Open the first time, or
-run `xattr -d com.apple.quarantine sm64-online`.
+On macOS the build is an app, `SM64 Splitscreen Online.app` (`packaging/macos-app.sh`), so the Finder opens its
+window without a Terminal window; the command line is inside it, at
+`"SM64 Splitscreen Online.app/Contents/MacOS/sm64-online"`. macOS stops a downloaded app Apple hasn't notarized:
+right-click it and choose Open the first time, or run `xattr -dr com.apple.quarantine "SM64 Splitscreen Online.app"`.
+On Windows, opened from Explorer, the program closes the console window Windows gives it; run from a
+terminal, it keeps printing there. It carries its icon and version information (`app/build.rs`), without
+which Defender takes an unsigned program for malware more readily; the icon is
+`packaging/icon.png`, drawn for the app.
 
 ## The room server
 

@@ -42,12 +42,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
       - run: cargo test --workspace --release
       - run: cargo build --release -p sm64-online
-      # Archives keep the program's executable bit, which an artifact alone would lose.
+      # Archives keep the program's executable bit, which an artifact alone would lose. On macOS the
+      # program goes in an app bundle, which the Finder opens without a Terminal window; ditto keeps
+      # its signature.
       - name: Package
         run: |
           mkdir -p ../dist
           if [[ $RUNNER_OS == Windows ]]; then
             7z a ../dist/${{ matrix.name }}.zip ./target/release/sm64-online.exe
+          elif [[ $RUNNER_OS == macOS ]]; then
+            packaging/macos-app.sh
+            ditto -c -k --keepParent "dist/SM64 Splitscreen Online.app" ../dist/${{ matrix.name }}.zip
           else
             tar -czf ../dist/${{ matrix.name }}.tar.gz -C target/release sm64-online
           fi

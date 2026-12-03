@@ -191,11 +191,34 @@ fn fine_timers() {
 #[cfg(not(windows))]
 fn fine_timers() {}
 
+/// Opened from Explorer, a console program gets a console window of its own, which would sit behind
+/// the app's window. Close it unless another program shares it, as the terminal the app was started
+/// from would.
+#[cfg(windows)]
+fn close_own_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleProcessList(process_ids: *mut u32, count: u32) -> u32;
+        fn FreeConsole() -> i32;
+    }
+    let mut ids = [0u32; 2];
+    unsafe {
+        if GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) == 1 {
+            FreeConsole();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn close_own_console() {}
+
 fn main() {
     fine_timers();
-    let mut args = std::env::args().skip(1);
+    // Old macOS versions tell an app opened from the Finder its process serial number (-psn_...).
+    let mut args = std::env::args().skip(1).filter(|arg| !arg.starts_with("-psn_"));
     let host = match args.next().as_deref() {
         None => {
+            close_own_console();
             if let Err(e) = gui::run() {
                 eprintln!("{e}");
                 std::process::exit(1);

@@ -12,7 +12,7 @@ use crate::session::{self, Game, NET_HELLO, Stream};
 const NET_ROLE: u8 = 5; // src/link.h
 const NET_ROLE_NAME: usize = 2;
 const NET_ROLE_OWN_NAME: usize = 8;
-const NET_PROTOCOL: u32 = 4; // src/net.c
+const NET_PROTOCOL: u32 = 5; // src/net.c
 /// Characters of a player's name the other console shows.
 pub const NAME_MAX: usize = 6;
 

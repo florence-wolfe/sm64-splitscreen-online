@@ -107,6 +107,23 @@ split screen takes 21-26 ms per pass instead of 16.7, so each half updates about
 33.4 ms per pass with 8-13 ms to build the full view's display list, 4-6 ms of logic, and 10-15 ms
 idle.
 
+On a real console (NTSC, Expansion Pak, SummerCart64; the `-DMODES_TEST -DMODES_TEST_CHOICES` single-view
+build, its log over the cart's USB), averaged over 60-pass windows that are mostly gameplay. Logic is
+one tick; drawing is building the display list; idle is the rest of the 33.4 ms, waiting for the RDP
+and the video frame:
+
+| Course | Logic | Drawing | Idle |
+|---|---|---|---|
+| TTC | 11.7 ms | 4.3 ms | 11.1 ms |
+| THI | 10.6 ms | 10.3 ms | 8.6 ms |
+| DDD | 10.0 ms (17.7 at worst) | 6.3 ms | 12.0 ms |
+| WDW | 9.8 ms | 10.2 ms | 15.3 ms (passes average 41 ms) |
+| SA | 9.4 ms | 14.9 ms | 2.0 ms |
+| WF | 6.3 ms | 12.5 ms | 9.7 ms |
+| PSS, COTMC, VCUTM | 3-4 ms | 3.5-4.7 ms | 21-23 ms |
+
+The console's state hashes matched the same ROM's in Ares on every one of the run's 8778 ticks.
+
 ## Single view (src/view.c)
 
 - `render_game` branches to its full-screen path (`0x8017CA80`) for level 1 (`gCurrLevelNum`,

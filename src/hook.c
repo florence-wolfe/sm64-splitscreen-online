@@ -49,6 +49,16 @@ void hook_controller_read(OSContPad *pads) {
     perf_pass_start();
     checksum_report();
     osContGetReadData(pads);
+    /* osContGetReadData updates only the ports a controller answered on; the others keep whatever was
+     * in their pad, which modes_pass writes to (one console's merge put A in an empty port 2 for good,
+     * on hardware: Ares answers on every port). Their error stays, saying there's no controller. */
+    for (u32 port = 0; port < 2; port++) {
+        if (pads[port].errnum != 0) {
+            pads[port].button = 0;
+            pads[port].stick_x = 0;
+            pads[port].stick_y = 0;
+        }
+    }
 #if defined(REPLAY) && defined(NET)
     replay_route(&pads[0]);
 #elif defined(REPLAY)

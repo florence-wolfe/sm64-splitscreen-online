@@ -30,7 +30,7 @@ static void pi_wait(void) {
 /* The cartridge bus is shared with libultra's PI manager, which the audio thread uses to stream
  * from ROM. With interrupts off no other thread can start a DMA, so waiting for the bus to go idle
  * before each access is enough to avoid colliding with one. */
-#ifdef LINK_SC64
+
 /* A SummerCart64 (firmware v2.20, sw/controller/src/isv.c) polls a ring in its memory instead of
  * printing what's written: the token "IS64" at +0x00, its read pointer at +0x04 (moved past what it has
  * sent over USB), the write pointer at +0x14, and the ring from +0x20. The console can write there only
@@ -47,7 +47,7 @@ static void pi_wait(void) {
 static int listening;
 static u32 write_pointer;
 
-static void isv_write(const char *s, u32 len) {
+static void sc64_write(const char *s, u32 len) {
     u32 sr = cpu_disable_interrupts();
     pi_wait();
     ISV_TOKEN_WORD = ISV_TOKEN;
@@ -86,10 +86,10 @@ static void isv_write(const char *s, u32 len) {
     pi_wait();
     cpu_restore_interrupts(sr);
 }
-#else
+
 /* Ares (and the IS-Viewer itself) prints the text at the start of the buffer when its length is
  * written. */
-static void isv_write(const char *s, u32 len) {
+static void plain_write(const char *s, u32 len) {
     u32 sr = cpu_disable_interrupts();
     for (u32 i = 0; i < len; i += 4) {
         u32 word = 0;
@@ -104,7 +104,35 @@ static void isv_write(const char *s, u32 len) {
     pi_wait();
     cpu_restore_interrupts(sr);
 }
-#endif
+
+/* Which of the two: whether the cartridge is a SummerCart64, from its identifier register, which its key
+ * unlocks (as src/link_sc64.c does; the registers lock at power-on and reset). Checked once, so every
+ * build logs over a SummerCart64's USB as well as in Ares. */
+#define SC64_IDENTIFIER (*(volatile u32 *)0xBFFF000C)
+#define SC64_KEY (*(volatile u32 *)0xBFFF0010)
+#define SC64_ID 0x53437632 /* "SCv2" */
+static const u32 sc64_unlock[] = { 0, 0x5F554E4C, 0x4F434B5F };
+enum cartridge { UNCHECKED, SUMMERCART64, OTHER };
+static u8 cartridge;
+
+static void isv_write(const char *s, u32 len) {
+    if (cartridge == UNCHECKED) {
+        u32 sr = cpu_disable_interrupts();
+        for (u32 i = 0; i < sizeof(sc64_unlock) / sizeof(sc64_unlock[0]); i++) {
+            pi_wait();
+            SC64_KEY = sc64_unlock[i];
+        }
+        pi_wait();
+        cartridge = SC64_IDENTIFIER == SC64_ID ? SUMMERCART64 : OTHER;
+        pi_wait();
+        cpu_restore_interrupts(sr);
+    }
+    if (cartridge == SUMMERCART64) {
+        sc64_write(s, len);
+    } else {
+        plain_write(s, len);
+    }
+}
 
 void isv_printf(const char *fmt, ...) {
     char line[128];

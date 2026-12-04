@@ -133,7 +133,7 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
     if protocol < NET_PROTOCOL {
         return Err(format!(
             "The ROM is older than this app (protocol {protocol}, the app's {NET_PROTOCOL}): patch your ROM again with sm64-online.bps from release v{}.",
-            env!("CARGO_PKG_VERSION")
+            crate::update::VERSION
         ));
     }
     if protocol > NET_PROTOCOL {

@@ -32,6 +32,13 @@ terminal, it keeps printing there. It carries its icon and version information (
 which Defender takes an unsigned program for malware more readily; the icon is
 `packaging/icon.png`, drawn for the app.
 
+The window checks GitHub for a newer release when it opens (`app/src/update.rs`, as in Frameback) and
+offers it on its first screen, not during a game. The update downloads that platform's build, checks it
+against the release's `SHA256SUMS` (which the workflow adds), and after the app quits a script puts it
+in place of the old one (the app on macOS, the program elsewhere) and opens it again. Builds run from
+cargo's `target/` folder never update. A release's tag has to match the app's version in `Cargo.toml`,
+which the workflow and `tools/release.sh` check.
+
 ## The room server
 
 It runs on Cloudflare's free plan. From `worker/`, with [wrangler](https://developers.cloudflare.com/workers/wrangler/)

@@ -29,6 +29,7 @@ mod rooms;
 mod sc64;
 mod session;
 mod stun;
+mod update;
 
 use net::Simulation;
 use play::{Event, Setup, Ui};

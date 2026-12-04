@@ -14,6 +14,9 @@ Not on hardware yet. What works, in Ares:
 - **Single view:** `VIEW=1` / `VIEW=2` builds draw only that player's camera and HUD, full screen. The
   two builds produce identical game state for all 3688 ticks of the recorded castle route (grounds,
   castle rooms, basement door, Bob-omb Battlefield).
+- **Catching up:** in single-view builds a console whose passes run long (HMC, WDW) skips drawing a
+  pass now and then instead of slowing the game down; drawing never decides the game state, so the
+  consoles stay in step (`src/tick.c`).
 - **Whose stars:** single-view builds show two star counts, player 1's with a red star and player 2's
   under it with a green one, and the act selector shows the head of whoever got each star over its
   number. A star belongs to whoever first collects it; stars from before count as
@@ -105,7 +108,8 @@ library, because our code runs inside a libultra game. Other options:
 - `EXTRA_CFLAGS=...` for one-off diagnostics (rebuild from clean): `-DPERF_DETAIL_FROM=N
   -DPERF_DETAIL_TO=M` prints one line per pass in that range, `-DCHECKSUM_DUMP_TICK=N` dumps both
   MarioStates at tick N, `-DRENDER_WRITE_CHECK` reports drawing that changes an object
-  (`renderwrite` lines; there should be none). `-DMODES_TEST` with `AUTOPLAY=1` and `LOCAL=1` (or
+  (`renderwrite` lines; there should be none), `-DSKIP_TEST=N` has player N's console skip every third
+  pass's drawing (the state hashes should still match). `-DMODES_TEST` with `AUTOPLAY=1` and `LOCAL=1` (or
   `NET=1`) clicks HORSE on the file select screen and plays a scripted game through every rule
   (`src/modes.c`, `src/autoplay.c`); add `-DMODES_TEST_SLOW` to leave each message up its full time,
   for screenshots. `-DMODES_TEST -DMODES_TEST_CHOICES` instead works the pick screen with the stick and

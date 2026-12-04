@@ -18,6 +18,7 @@ struct view_stats {
     u32 net;      /* net_pass */
     u32 late;     /* frames that missed the end of their pass (QUICK_DISPLAY builds: src/display.c) */
     u32 sooner;   /* of those, ones that went up after the next pass's logic */
+    u32 skipped;  /* passes that caught up without drawing (single view: src/tick.c) */
 };
 
 static struct view_stats stats[2];
@@ -36,6 +37,7 @@ static u32 vsync_time;
 static u32 net_time;
 static u32 late_frames;
 static u32 sooner_frames;
+static u32 skipped_passes;
 
 /* Tenths of a millisecond, for printing as %u.%u. */
 static u32 ms10(u32 count) {
@@ -62,6 +64,7 @@ static void report_view(u32 v) {
 #ifdef QUICK_DISPLAY
     isv_printf(" late=%u sooner=%u", s->late, s->sooner);
 #endif
+    isv_printf(" skipped=%u", s->skipped);
 }
 
 static void report(void) {
@@ -90,6 +93,7 @@ void perf_pass_start(void) {
         s->net += net_time;
         s->late += late_frames;
         s->sooner += sooner_frames;
+        s->skipped += skipped_passes;
 #ifdef PERF_DETAIL_FROM
         if (pass_number - 1 >= PERF_DETAIL_FROM && pass_number - 1 < PERF_DETAIL_TO) {
             u32 ms = ms10(pass);
@@ -121,6 +125,11 @@ void perf_pass_start(void) {
     net_time = 0;
     late_frames = 0;
     sooner_frames = 0;
+    skipped_passes = 0;
+}
+
+void perf_skipped_pass(void) {
+    skipped_passes++;
 }
 
 void perf_late_frame(int sooner) {

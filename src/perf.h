@@ -19,3 +19,6 @@ void perf_add(enum perf_part part, u32 count);
 /* QUICK_DISPLAY builds: a frame wasn't finished in time to go up at the end of its pass (0), or went up
  * after the next pass's logic instead (1). */
 void perf_late_frame(int sooner);
+
+/* Single-view builds: a pass caught up without drawing (src/tick.c). */
+void perf_skipped_pass(void);

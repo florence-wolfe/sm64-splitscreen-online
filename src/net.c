@@ -473,6 +473,7 @@ void net_pass(OSContPad local, OSContPad pads[2], u32 pass) {
                    solo_most_behind, (cpu_count() - start) / (CPU_COUNT_HZ / 1000));
         solo_passes = solo_most_behind = 0;
     }
+    tick_waited(cpu_count() - start); /* mostly waiting for the other console */
     perf_add(PERF_NET, cpu_count() - start);
 }
 

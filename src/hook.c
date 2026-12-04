@@ -132,10 +132,38 @@ void hook_render_game(void) {
     perf_add(PERF_RENDER, cpu_count() - start);
 }
 
+#ifdef LOCAL_PLAYER
+/* A pass that catches up without drawing (tick_skip_drawing): of display_and_vsync, only what isn't
+ * drawing. Its frame isn't sent to the RSP, swapped in or counted as drawn, so the screen keeps the
+ * last one. That last frame's graphics task must be done (its message stays for display_and_vsync to
+ * take next pass) before the next pass builds a display list in the pool it used. */
+static void skip_display(void) {
+    while (*(volatile s32 *)(gGfxVblankQueue + 8) == 0) { /* the queue's message count */
+#ifdef NET
+        net_idle();
+#endif
+    }
+    if (gGoddardVblankCallback != 0) {
+        gGoddardVblankCallback();
+        gGoddardVblankCallback = 0;
+    }
+    gGlobalTimer++;
+    perf_skipped_pass();
+}
+#endif
+
 /* The end of the pass, so it also paces the game loop. */
 void hook_display_and_vsync(void) {
     u32 start = cpu_count();
+#ifdef LOCAL_PLAYER
+    if (tick_skip_drawing) {
+        skip_display();
+    } else {
+        display_and_vsync();
+    }
+#else
     display_and_vsync();
+#endif
 #ifndef REALTIME_TICKS
     u32 frames = TICK_FRAMES_PER_PASS;
 #ifdef NET

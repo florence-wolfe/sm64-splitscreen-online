@@ -103,6 +103,8 @@ gPhysicalFrameBuffers    = 0x80223250;
 gGfxVblankQueue          = 0x80223228;
 sRenderingFramebuffer    = 0x802154DC;
 sRenderedFramebuffer     = 0x802154D8;
+gGoddardVblankCallback   = 0x802155AC;
+obj_is_in_view           = 0x8017E4E0; /* called from geo_process_object at 0x8017E8F8 */
 osViBlack                = 0x8020B270;
 gSegmentTable            = 0x80223720;
 /* Levels, warps and the save, for game modes (src/modes.c). */

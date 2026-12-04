@@ -95,6 +95,7 @@ SINGLE_VIEW_CALL_HOOKS = (
     (0x801D5210, 0x801D49B8, "hud_power_meter"),    # render_hud_power_meter(0)
     (0x801D5220, 0x801D4F28, "hud_camera_status"),  # render_hud_camera_status
     (0x801D51E8, 0x801D4CA0, "hud_stars"),          # render_hud_stars
+    (0x8017E8F8, 0x8017E4E0, "tick_obj_is_in_view"),  # geo_process_object: catching up (src/tick.c)
 )
 
 # Net and local builds (src/notice.c): display_and_vsync's two osViSwapBuffer calls, so text can be drawn

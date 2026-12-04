@@ -134,6 +134,28 @@ and the video frame:
 
 The console's state hashes matched the same ROM's in Ares on every one of the run's 8778 ticks.
 
+### Catching up (src/tick.c)
+
+With one tick per pass, a pass that runs long slows the game down (WDW's averaged 41 ms on the
+console; standing at HMC's entrance took 35-37 ms in Ares, before the state hash got cheaper).
+Single-view builds keep the passes on a schedule of video frames, and one that ends a video frame or
+more behind has the next pass skip its drawing, so the game keeps its speed and shows a frame twice.
+Time spent waiting for the other console's input moves the schedule on instead, since skipping can't
+make that up. A skipped pass still runs `render_game`: its geometry pass advances every object's
+animation (`geo_process_object`, `0x8017E8xx`, calls the animation update at `0x8017E010` before
+`obj_is_in_view`), which the logic reads, and `render_game` also runs the text boxes and menus. But
+`obj_is_in_view` (`0x8017E4E0`, its one call at `0x8017E8F8`) says no for every object but the two
+Marios, which leaves most of the drawing out (about 8 ms instead of 17 in HMC); the Marios are drawn as
+on any pass, since what they hold is placed only when they're drawn (vanilla's HOLP) and their throws
+use it. Of `display_and_vsync` (`0x80152A78`: wait for the last frame's task, Goddard's callback
+`0x802155AC`, `send_display_list`, a vblank, the swap, a vblank, the framebuffer indices, then
+`gGlobalTimer++`), a skipped pass does only the callback and `gGlobalTimer`, after waiting for the last
+frame's task to finish (without taking its message) so the next pass can build in its pool. The screen
+keeps the last frame. Checked in Ares: with player 2's console skipping every third pass's drawing
+(`-DSKIP_TEST=2`), with quick display and without, both consoles' state hashes matched each other and
+a run without skips on all 3440 ticks of the castle route; with 10 ms of extra drawing a pass in HMC,
+the passes averaged 33.4 ms with about half skipped.
+
 ## Single view (src/view.c)
 
 - `render_game` branches to its full-screen path (`0x8017CA80`) for level 1 (`gCurrLevelNum`,

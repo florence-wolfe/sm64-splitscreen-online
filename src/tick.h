@@ -12,8 +12,18 @@ u64 tick_play_mode_time(void);
 #define TICK_FRAMES_PER_PASS 2
 
 /* Waits until at least `frames` video frames have passed since the previous call: normally
- * TICK_FRAMES_PER_PASS (src/net.c may ask for none or one more). */
+ * TICK_FRAMES_PER_PASS (src/net.c may ask for none or one more). Single-view builds keep the passes on a
+ * schedule instead, `frames` after the last one's due time, and catch up when behind (tick_skip_drawing). */
 void tick_pace_frame(u32 frames);
+
+/* Single-view builds: time the pass spent waiting for the other console (src/net.c), in CPU counts. The
+ * schedule moves on by it, since skipping drawing can't make up for the other console: only a
+ * console's own slow passes have it catch up. */
+void tick_waited(u32 count);
+
+/* Single-view builds: the coming pass catches up by not drawing. Its logic and render_game run as
+ * always, but its frame isn't sent to the RSP or shown (src/hook.c). */
+extern int tick_skip_drawing;
 
 /* The CPU count when tick_pace_frame last returned: when the current pass started. */
 extern u32 tick_pass_start;

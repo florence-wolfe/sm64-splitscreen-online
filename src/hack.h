@@ -72,6 +72,8 @@ extern u8 gGfxVblankQueue[];
 extern u32 gPhysicalFrameBuffers[3];
 extern u16 sRenderingFramebuffer;
 extern u16 sRenderedFramebuffer;
+/* Goddard's (the title screen's Mario head), which display_and_vsync calls and clears once a frame. */
+extern void (*gGoddardVblankCallback)(void);
 
 /* play_mode_normal (0x801563B0) runs one logic tick per PLAY_TICK of osGetTime counts accumulated
  * since the last call: 1/30 s at 46.875 MHz. A tick needs more than PLAY_TICK in the accumulator. */

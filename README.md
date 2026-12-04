@@ -16,9 +16,9 @@ Not on hardware yet. What works, in Ares:
   castle rooms, basement door, Bob-omb Battlefield).
 - **Lockstep netplay in Ares, computer to computer:** a `NET=1` ROM, the same for either player,
   exchanges inputs and per-tick state hashes with the other console through the `sm64-online` app
-  on each computer, which links to its console and talks UDP straight to the other app, picking the
-  input delay from the ping. An earlier Python version played between a Mac and a Windows desktop on
-  a home network.
+  on each computer, which links to its console and talks UDP straight to the other app, picking each
+  player's input delay from the ping and then from how early their inputs reach the other console. An
+  earlier Python version played between a Mac and a Windows desktop on a home network.
 - **Rooms** ([netplay/](netplay/README.md), Rust and a Cloudflare Worker): the host gets a short room
   code, the guest types it in, the host accepts, and the apps connect directly. Without the room
   server, the players swap player codes (each app's addresses, from public STUN servers) instead. The
@@ -74,8 +74,9 @@ library, because our code runs inside a libultra game. Other options:
 - `NET=1` plays one side of a lockstep game with another console (`.../net/`), either player's: the
   app says which when the consoles connect (the host plays player 1). The controller in port 1 is the
   local player's. At power-on the console waits for the other one; after that each pass's input is
-  used the input delay (picked by the app) passes later on both consoles, and a pass waits for the
-  other console's input. A mismatched state hash prints `net: desync at tick N`. With `REPLAY=`, player
+  used that player's input delay (picked by the app, and changed during the game) passes later on both
+  consoles, and a pass waits for the other console's input. A mismatched state hash prints `net: desync
+  at tick N`. With `REPLAY=`, player
   1's console replays the route as player 1 and player 2's console replays it 15 passes late, as the
   mirror stand-in did.
   Network builds' title screens read "Online Multiplayer" under the logo (`src/title.c`, made at build

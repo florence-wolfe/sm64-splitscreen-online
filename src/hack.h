@@ -90,6 +90,7 @@ extern u8 gPlayerCameraState[];
 void update_camera(void *camera);
 
 void osContGetReadData(OSContPad *pads);
+#define OS_MESG_NOBLOCK 0
 #define OS_MESG_BLOCK 1
 int osRecvMesg(void *queue, void *msg, int flags);
 /* Runs one pass of level script commands, then init_rcp, render_game and the end of the display list. */

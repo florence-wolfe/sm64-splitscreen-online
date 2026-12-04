@@ -24,17 +24,18 @@ static unsigned int head;
 static u32 pass;
 
 #if defined(NET) && defined(REPLAY)
-/* Each console replays the route as its own player's input, early by the input delay, and player 2's
- * console MIRROR_DELAY_FRAMES late as well: then both players get the input they got on each pass when
- * the route was recorded with the mirror, and a net game reproduces the recording. */
-static void replay_route(OSContPad *pad) {
-    u32 delay = net_connect(); /* first: it learns which player this console is */
+/* Each console replays the route as its own player's input, and player 2's console
+ * MIRROR_DELAY_FRAMES late: then both players get the input they got on each pass when the route was
+ * recorded with the mirror, and a net game reproduces the recording. src/net.c asks for each pass's
+ * input when it sends it, in pass order, after the consoles have connected (which says which player
+ * this console is). */
+OSContPad hook_replay_input(u32 for_pass) {
     u32 shift = LOCAL_PLAYER == 0 ? 0 : MIRROR_DELAY_FRAMES;
-    OSContPad none = { 0 };
-    *pad = none;
-    if (pass + delay >= shift) {
-        replay_apply(pad, pass + delay - shift);
+    OSContPad pad = { 0 };
+    if (for_pass >= shift) {
+        replay_apply(&pad, for_pass - shift);
     }
+    return pad;
 }
 #endif
 
@@ -59,9 +60,7 @@ void hook_controller_read(OSContPad *pads) {
             pads[port].stick_y = 0;
         }
     }
-#if defined(REPLAY) && defined(NET)
-    replay_route(&pads[0]);
-#elif defined(REPLAY)
+#if defined(REPLAY) && !defined(NET) /* NET builds replay in net_pass (hook_replay_input) */
     replay_apply(&pads[0], pass);
 #elif defined(AUTOPLAY)
     autoplay_apply(&pads[0], pass);
@@ -131,11 +130,11 @@ void hook_display_and_vsync(void) {
     u32 start = cpu_count();
     display_and_vsync();
 #ifndef REALTIME_TICKS
-    int hurry = 0;
+    u32 frames = TICK_FRAMES_PER_PASS;
 #ifdef NET
-    hurry = net_hurry();
+    frames = net_pace_frames();
 #endif
-    tick_pace_frame(hurry);
+    tick_pace_frame(frames);
 #endif
     perf_add(PERF_VSYNC, cpu_count() - start);
 }

@@ -17,6 +17,13 @@
    - Done: rooms again, on a Cloudflare Worker (`netplay/worker`, a Durable Object per room) instead
      of the UDP node: short room codes with no address in them, the host accepts. Player codes stay
      for when the room server can't be reached.
+   - Done: each player's own input delay, changed during the game from what the consoles measure (how
+     early each player's inputs arrive, and hitches), and the console that runs ahead holding a pass back
+     a frame (`netplay/README.md`, step 4). Between two Ares paced in real time with 30-40 ms simulated
+     one way, the delays stay at 2-3 and both consoles' state hashes match through every change. Ares's
+     clocks jitter by tens of ms against real time, so it holds a console back every few seconds there;
+     next, how often on two consoles, and whether the thresholds in `netplay/app/src/delays.rs` suit
+     real networks (Wi-Fi's jitter spikes).
    - Next: packages of the app for Windows, the Steam Deck and the Mac; trying it over the internet.
 2. **USB netplay on hardware** (needs a SummerCart64; Ares doesn't emulate the cartridge's USB): the ROM
    runs on a console and shows "WAITING TO CONNECT"; the USB link isn't tried yet. `src/link_sc64.c`
@@ -29,9 +36,10 @@
    mainly graphics (RDP) time, which Ares doesn't measure, then try further performance levers such as
    RDP settings and microcode.
 
-Lockstep adds input delay: roughly one 33 ms pass per 33 ms of one-way latency (including both
-console links), plus a margin for jitter; the app picks the smallest that covers the ping. Fine
-within a region, noticeable across continents. Rollback netcode would hide it by re-running several
+Lockstep adds input delay: together, the two players' delays cover the round trip (including the
+console links), rounded up to whole 33 ms passes; the app starts both from the ping and then follows
+how early each player's inputs actually arrive (`netplay/README.md`). Fine within a region,
+noticeable across continents. Rollback netcode would hide it by re-running several
 ticks of logic in one frame; that probably doesn't fit in the 10-15 ms of idle time
 per pass measured in Ares, but measure it before ruling it out.
 

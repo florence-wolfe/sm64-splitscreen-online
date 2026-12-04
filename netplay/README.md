@@ -97,9 +97,20 @@ this way, all on one computer (in a room with `ROOM_SERVER=URL`, by player codes
 3. Both apps send hellos (with the player's name) to every address the other might have. The first to
    get through opens a path through both routers (UDP hole punching). Every peer packet carries the
    session, so stray packets are ignored.
-4. The host's app picks the input delay from the ping: the fewest 33 ms passes that cover the one-way
-   trip (from the 90th-percentile ping of the first 25, so one stray slow ping doesn't set it) and both
-   console links.
+4. The host's app picks both players' input delays. They start the same, from the ping: the fewest
+   33 ms passes that cover the one-way trip (from the 90th-percentile ping of the first 25, so one stray
+   slow ping doesn't set it) and both console links. Then they follow what the consoles measure: every
+   second each console reports how early the other player's inputs arrived and whether its picture
+   hitched waiting for one. Between them the two delays have to cover the round trip, whatever the
+   split: when the two leads together fall short and a console hitched waiting (not because a console
+   was running slow on its own, which no delay fixes), the lower delay goes up a pass; when together
+   they have had a pass to spare for 5 seconds, the higher comes down. So the two players' delays can
+   differ by a pass. How the spare time splits between them depends on how the two consoles' frames
+   line up, which drifts: the faster console runs ahead until it waits for the other's input every
+   pass. When one player's inputs have more than a pass to spare beyond the other's (more than a video
+   frame once a console hitched), the host's app tells that player's console to hold one pass back a
+   video frame, which repeats a frame on its screen. `--delay N` keeps both delays at N all game
+   instead.
 5. Each peer packet carries every console message the other side hasn't acknowledged, so a lost packet
    is made up by the next one.
 

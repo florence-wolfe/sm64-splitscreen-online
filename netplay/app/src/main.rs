@@ -11,13 +11,14 @@
 //!
 //! usage: sm64-online host [--server URL [--yes]] [options]
 //!        sm64-online join [CODE --server URL] [options]
-//! options: --server URL (the room server; --yes: accept the first guest), --name NAME, --ares-port N (9123), --port N (UDP, 46464), --delay N (host: input delay
-//! instead of the one from the ping), --sc64 (a real console on a SummerCart64, the ROM booted from its
+//! options: --server URL (the room server; --yes: accept the first guest), --name NAME, --ares-port N (9123), --port N (UDP, 46464), --delay N (host: both players' input delay, kept all game,
+//! instead of following the connection), --sc64 (a real console on a SummerCart64, the ROM booted from its
 //! SD card, instead of Ares), --sc64-port PATH (the cartridge's serial port, if the one found is wrong;
 //! implies --sc64), --isv-log PATH (with --sc64: where the console's log goes); for
 //! tests: --sim-latency-ms N, --sim-jitter-ms N, --sim-loss P, --seed N
 
 mod console;
+mod delays;
 mod direct;
 mod gdb;
 mod gui;

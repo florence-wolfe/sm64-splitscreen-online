@@ -1,8 +1,11 @@
 #include "tick.h"
-
-#define VBLANKS_PER_PASS 2
+#include "cpu.h"
+#ifdef NET
+#include "net.h"
+#endif
 
 static u32 last_frame_vblank;
+u32 tick_pass_start;
 
 /* play_mode_normal adds (returned time - gPlayTimeLast) to gPlayTimeAccumulator and runs a tick while
  * the accumulator exceeds PLAY_TICK, subtracting PLAY_TICK each time. Emptying the accumulator and
@@ -32,9 +35,17 @@ void tick_update_cameras(u8 *area) {
     update_player_camera(area, 1);
 }
 
-void tick_pace_frame(int hurry) {
-    while (!hurry && gNumVblanks - last_frame_vblank < VBLANKS_PER_PASS) {
+void tick_pace_frame(u32 frames) {
+    while (gNumVblanks - last_frame_vblank < frames) {
+#ifdef NET
+        /* The same receive, polling the link while it waits (net_idle). */
+        while (osRecvMesg(gGameVblankQueue, &gMainReceivedMesg, OS_MESG_NOBLOCK) != 0) {
+            net_idle();
+        }
+#else
         osRecvMesg(gGameVblankQueue, &gMainReceivedMesg, OS_MESG_BLOCK);
+#endif
     }
     last_frame_vblank = gNumVblanks;
+    tick_pass_start = cpu_count();
 }

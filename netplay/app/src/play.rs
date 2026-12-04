@@ -12,7 +12,7 @@ use crate::session::{self, Game, NET_HELLO, Stream};
 const NET_ROLE: u8 = 5; // src/link.h
 const NET_ROLE_NAME: usize = 2;
 const NET_ROLE_OWN_NAME: usize = 8;
-const NET_PROTOCOL: u32 = 5; // src/net.c
+const NET_PROTOCOL: u32 = 6; // src/net.c
 /// Characters of a player's name the other console shows.
 pub const NAME_MAX: usize = 6;
 
@@ -82,7 +82,7 @@ pub struct Setup {
     pub name: String,
     pub ares_port: u16,
     pub port: u16,
-    /// Host: the input delay to use instead of the one from the ping.
+    /// Host: both players' input delay, kept all game, instead of following the connection.
     pub delay: Option<u32>,
     pub sim: Simulation,
     /// A real console on a SummerCart64 instead of Ares; its log (IS-Viewer) goes to `isv_log`.
@@ -129,8 +129,15 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         }
     }
     let protocol = u32::from_be_bytes(hello.unwrap()[12..16].try_into().unwrap());
-    if protocol != NET_PROTOCOL {
-        return Err(format!("The ROM speaks protocol {protocol} and this app {NET_PROTOCOL}: use matching versions."));
+    // The app updates itself (update.rs); the ROM on the SD card doesn't.
+    if protocol < NET_PROTOCOL {
+        return Err(format!(
+            "The ROM is older than this app (protocol {protocol}, the app's {NET_PROTOCOL}): patch your ROM again with sm64-online.bps from release v{}.",
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
+    if protocol > NET_PROTOCOL {
+        return Err(format!("The ROM is newer than this app (protocol {protocol}, the app's {NET_PROTOCOL}): update the app."));
     }
     // The host plays player 1.
     let player: u8 = if setup.host { 0 } else { 1 };

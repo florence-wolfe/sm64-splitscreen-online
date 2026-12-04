@@ -6,7 +6,9 @@
 # example a local one from `npx wrangler dev` in netplay/worker. Everything else runs on this computer. Logs go to OUTDIR/player1 and OUTDIR/player2 (ares.log, app.log);
 # compare the ares.logs with tools/compare_sums.py. STOP_AT_TICK and SHOT_AT_TICKS apply to both
 # instances (see tools/run_ares.sh), and ARES_SETTINGS adds settings to both (for example
-# "--setting Video/Blocking=true" for real-time speed). Build the apps first: cargo build --release in netplay/.
+# "--setting Audio/Blocking=true" for real-time speed, which timings and the input delays need: unthrottled,
+# the consoles go as fast as the network lets them and spend their time waiting; Video/Blocking keeps
+# to the display's refresh, twice real time at 120 Hz). Build the apps first: cargo build --release in netplay/.
 # usage: tools/online_test.sh ROM SECONDS OUTDIR [sm64-online option...]
 # for example --sim-latency-ms 20 --sim-jitter-ms 10 --sim-loss 0.05 (applied by both sides).
 set -euo pipefail

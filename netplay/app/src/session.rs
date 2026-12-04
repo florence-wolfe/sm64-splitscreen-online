@@ -1,13 +1,15 @@
 //! The game between the two apps, once each has the other's code (direct.rs): open a path through both
 //! routers (each sends hellos to every address the other might have until one answers), ping, pick
-//! the input delay (the host, player 1), and relay the consoles' messages as a reliable, ordered
-//! stream in which every packet carries all messages the other side hasn't acknowledged, so a lost
-//! packet is made up by the next one instead of a resend after a timeout.
+//! both players' input delays (the host, player 1: from the ping, then from what the consoles measure,
+//! delays.rs), and relay the consoles' messages as a reliable, ordered stream in which every packet
+//! carries all messages the other side hasn't acknowledged, so a lost packet is made up by the next one
+//! instead of a resend after a timeout.
 //!
 //! If the other app goes quiet (Wi-Fi or internet dropping out), both games freeze where they are and
 //! this keeps trying for up to RECONNECT; the games carry on when it gets through again.
 
 use crate::console::Msg;
+use crate::delays::{Action, Delays, Report, Why};
 use crate::link::{Link, LinkError};
 use crate::net::Net;
 use crate::play::{Event, Ui, log, role_message};
@@ -18,9 +20,11 @@ use std::time::{Duration, Instant};
 
 pub const NET_HELLO: u8 = 1; // src/link.h
 const NET_START: u8 = 4;
-const MAX_DELAY: u32 = 8; // NET_MAX_INPUT_DELAY, src/net.h
+const NET_DELAY: u8 = 8;
+const NET_HOLD: u8 = 9;
+pub const MAX_DELAY: u32 = 8; // NET_MAX_INPUT_DELAY, src/net.h
 /// A game-loop pass: two NTSC video frames.
-const PASS: f64 = 2.0 * 1001.0 / 60000.0;
+pub const PASS: f64 = 2.0 * 1001.0 / 60000.0;
 const MARGIN: f64 = 0.003;
 const RESEND: Duration = Duration::from_millis(10);
 const KEEPALIVE: Duration = Duration::from_millis(250);
@@ -96,12 +100,51 @@ fn choose_delay(rtts: &[f64], local_link_ms: u16, peer_link_ms: u16) -> (u32, f6
     ((one_way / PASS).ceil().clamp(1.0, f64::from(MAX_DELAY)) as u32, one_way)
 }
 
+/// Tells the consoles a player's input delay (NET_DELAY), or to hold that player's console back a frame
+/// (NET_HOLD).
+fn console_message(kind: u8, player: usize, value: u32) -> Msg {
+    let mut m = [0u8; 16];
+    m[0] = kind;
+    m[1] = player as u8;
+    m[12..].copy_from_slice(&value.to_be_bytes());
+    m
+}
+
+/// Both players' input delays, this app's player's first: "you 1 (33 ms), BOB 2 (67 ms)".
+fn delays_text(player: u8, delays: [u32; 2], other: &str) -> String {
+    let [own, theirs] = if player == 0 { delays } else { [delays[1], delays[0]] };
+    let ms = |d: u32| f64::from(d) * PASS * 1000.0;
+    format!("you {own} ({:.0} ms), {other} {theirs} ({:.0} ms)", ms(own), ms(theirs))
+}
+
+/// What player 1's app told the consoles, for its log.
+fn action_text(action: &Action, player: u8, other: &str) -> String {
+    let whose = |p: usize| if p == usize::from(player) { "Your".to_string() } else { format!("{other}'s") };
+    match *action {
+        Action::Delay { player: p, delay, ref why } => {
+            let ms = f64::from(delay) * PASS * 1000.0;
+            match why {
+                Why::Spare(spare) => format!(
+                    "{} input delay down to {delay} ({ms:.0} ms): the round trip had {:.0} ms to spare.",
+                    whose(p),
+                    spare * 1000.0
+                ),
+                Why::Hitches(n) => format!("{} input delay up to {delay} ({ms:.0} ms): {n} hitches in a second, waiting for inputs.", whose(p)),
+            }
+        }
+        Action::Hold { player: p, ahead } => {
+            format!("{} console holds back a frame: its player's inputs had {:.0} ms more to spare than the other's.", whose(p), ahead * 1000.0)
+        }
+    }
+}
+
 pub struct Game {
     pub player: u8,
     pub link_ms: u16,
     pub session: u64,
     pub candidates: Vec<SocketAddrV4>,
-    /// Player 1 only: the input delay to use instead of the one from the ping.
+    /// Player 1 only: both players' input delay, kept all game, instead of the ones from the ping and
+    /// the consoles' measurements.
     pub delay: Option<u32>,
     /// This player's, for the other app.
     pub name: String,
@@ -117,7 +160,13 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
     let mut peer_heard_us = false;
     let mut peer_link_ms = 0u16;
     let mut rtts: Vec<f64> = vec![];
-    let mut delay: Option<u32> = None;
+    // Both players' input delays, once the game has started (NET_START).
+    let mut started = false;
+    let mut delays = [0u32; 2];
+    // Player 1's app, unless the delay is fixed: what changes them during the game.
+    let mut adjusting: Option<Delays> = None;
+    // How early each player's inputs arrived at the other console in its latest report (NET_LEAD).
+    let mut leads: [Option<f64>; 2] = [None, None];
     let now = Instant::now();
     let (mut last_received, mut last_sent, mut next_hello, mut next_ping) = (now, now, now, now);
     let mut next_status = now + STATUS_EVERY;
@@ -140,6 +189,8 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
         }
         let now = Instant::now();
         let connected = peer.is_some() && peer_heard_us;
+        // Player 1's app: what to tell the consoles from this round's reports, sent below.
+        let mut actions: Vec<Action> = vec![];
 
         // Opening the path: hellos to every address the other app might have until it answers.
         if !connected && now >= next_hello {
@@ -170,6 +221,12 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
             let fresh: Vec<Msg> = fresh.into_iter().filter(|m| m[0] != NET_HELLO).collect();
             let has_fresh = !fresh.is_empty();
             for m in fresh {
+                if let Some(report) = Report::decode(&m) {
+                    leads[1 - report.from] = (report.passes > 0).then_some(report.least_lead);
+                    if let Some(adjusting) = &mut adjusting {
+                        actions.extend(adjusting.report(report));
+                    }
+                }
                 stream.push(m);
             }
             for line in console.console_lines() {
@@ -183,23 +240,30 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
             }
         }
 
-        // Player 1's side picks the input delay once it has enough pings.
-        if connected && player == 0 && delay.is_none() && rtts.len() >= PINGS_FOR_DELAY {
+        // Player 1's side picks the input delays once it has enough pings: the same for both, from the
+        // ping, and then (unless fixed) following what the consoles measure.
+        if connected && player == 0 && !started && rtts.len() >= PINGS_FOR_DELAY {
             let (chosen, one_way) = choose_delay(&rtts, link_ms, peer_link_ms);
             let chosen = delay_override.unwrap_or(chosen);
+            if delay_override.is_none() {
+                adjusting = Some(Delays::new(chosen));
+            }
             let mut start = [0u8; 16];
             start[0] = NET_START;
-            start[12..].copy_from_slice(&chosen.to_be_bytes());
-            console.send(start);
-            stream.push(start);
+            for m in [console_message(NET_DELAY, 0, chosen), console_message(NET_DELAY, 1, chosen), start] {
+                console.send(m);
+                stream.push(m);
+            }
             net.send_to(encode_peer(session, &stream.packet()), peer.unwrap());
             last_sent = Instant::now();
-            delay = Some(chosen);
+            started = true;
+            delays = [chosen; 2];
             let (min, max) = (rtts.iter().copied().fold(f64::MAX, f64::min), rtts.iter().copied().fold(0.0, f64::max));
+            let then = if delay_override.is_some() { "kept all game" } else { "then following what the consoles measure" };
             log(
                 ui,
                 format!(
-                    "Ping {:.0}-{:.0} ms; input delay {chosen} ({:.0} ms, enough for {:.0} ms one way).",
+                    "Ping {:.0}-{:.0} ms; input delay {chosen} for both ({:.0} ms, enough for {:.0} ms one way), {then}.",
                     min * 1000.0,
                     max * 1000.0,
                     f64::from(chosen) * PASS * 1000.0,
@@ -211,7 +275,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
             let ping = Peer::Ping { sent_us: clock.elapsed().as_micros() as u64 };
             net.send_to(encode_peer(session, &ping), peer.unwrap());
             last_sent = Instant::now();
-            next_ping = now + if delay.is_none() { FAST_PING_EVERY } else { PING_EVERY };
+            next_ping = now + if started { PING_EVERY } else { FAST_PING_EVERY };
         }
 
         let wait = if connected { Duration::from_millis(1) } else { Duration::from_millis(50) };
@@ -265,10 +329,24 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
                 Peer::Data { ack, first, messages } => {
                     peer_heard_us = true;
                     for m in stream.receive(ack, first, &messages) {
-                        if m[0] == NET_START && delay.is_none() {
-                            let d = u32::from_be_bytes(m[12..16].try_into().unwrap());
-                            delay = Some(d);
-                            log(ui, format!("Input delay {d} ({:.0} ms), from player 1.", f64::from(d) * PASS * 1000.0));
+                        let other = peer_name.as_deref().unwrap_or("the other player");
+                        if m[0] == NET_DELAY && m[1] <= 1 {
+                            delays[usize::from(m[1])] = u32::from_be_bytes(m[12..16].try_into().unwrap());
+                            if started {
+                                log(ui, format!("Input delay now {}.", delays_text(player, delays, other)));
+                            }
+                        }
+                        if m[0] == NET_START && !started {
+                            started = true;
+                            log(ui, format!("Input delay {}, from player 1.", delays_text(player, delays, other)));
+                        }
+                        // Reports are for player 1's app, not the console.
+                        if let Some(report) = Report::decode(&m) {
+                            leads[1 - report.from] = (report.passes > 0).then_some(report.least_lead);
+                            if let Some(adjusting) = &mut adjusting {
+                                actions.extend(adjusting.report(report));
+                            }
+                            continue;
                         }
                         console.send(m);
                     }
@@ -280,6 +358,18 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
                 log(ui, format!("Connected to {from} (player {}).", 2 - player));
             }
         }
+        for action in actions {
+            let m = match action {
+                Action::Delay { player: p, delay, .. } => {
+                    delays[p] = delay;
+                    console_message(NET_DELAY, p, delay)
+                }
+                Action::Hold { player: p, .. } => console_message(NET_HOLD, p, 1),
+            };
+            console.send(m);
+            stream.push(m);
+            log(ui, action_text(&action, player, peer_name.as_deref().unwrap_or("the other player")));
+        }
 
         let connected = peer.is_some() && peer_heard_us;
         let quiet = Instant::now() - last_received;
@@ -290,20 +380,18 @@ pub fn run(console: &mut dyn Link, net: &mut Net, mut stream: Stream, game: Game
             lost = true;
             log(ui, format!("Lost the connection to the other player. Both games are frozen; trying for up to {} minutes...", RECONNECT.as_secs() / 60));
         }
-        if connected
-            && !lost
-            && now >= next_status
-            && let Some(d) = delay
-            && !rtts.is_empty()
-        {
+        if connected && !lost && now >= next_status && started && !rtts.is_empty() {
             let recent = &rtts[rtts.len().saturating_sub(5)..];
             let (min, max) = (recent.iter().copied().fold(f64::MAX, f64::min), recent.iter().copied().fold(0.0, f64::max));
-            let needed = max / 2.0 + f64::from(link_ms + peer_link_ms) / 1000.0 + MARGIN;
-            let warning = if needed <= f64::from(d) * PASS { "" } else { " (more than the input delay covers: stutter)" };
+            let p = usize::from(player);
+            let lead = |l: Option<f64>| l.map_or("?".to_string(), |l| format!("{:.0}", l * 1000.0));
             ui.report(Event::Status(format!(
-                "ping {:.0}-{:.0} ms, input delay {d}, console link {:.0} ms, waiting to send {}{warning}",
+                "ping {:.0}-{:.0} ms, input delay {}, inputs early by {} ms (yours) and {} ms, console link {:.0} ms, waiting to send {}",
                 min * 1000.0,
                 max * 1000.0,
+                delays_text(player, delays, peer_name.as_deref().unwrap_or("the other player")),
+                lead(leads[p]),
+                lead(leads[1 - p]),
                 console.average_round_trip().as_secs_f64() * 1000.0,
                 stream.unacked.len()
             )));

@@ -207,9 +207,11 @@ The console's state hashes matched the same ROM's in Ares on every one of the ru
 
 ## State checksum (src/checksum.c)
 
-Per tick: `gRandomSeed16` (`0x80296EE0`, u16; `random_u16` at `0x8028C748`), both MarioStates, and each
-active object in `gObjectPool` (`0x80225DC8`, 240 objects of `0x26C` bytes, from
-`init_free_object_list` at `0x801C1478`) except drawing-only fields. Kaze's objects are vanilla's
+Per tick: `gRandomSeed16` (`0x80296EE0`, u16; `random_u16` at `0x8028C748`), both MarioStates, the
+number of active objects, and the active objects in an eighth of `gObjectPool`'s slots (`0x80225DC8`,
+240 objects of `0x26C` bytes, from `init_free_object_list` at `0x801C1478`; slot % 8 == tick % 8, so all
+of them every 8 ticks) except drawing-only fields. Hashing every object every tick took about 4 ms of
+HMC's passes (12% of the CPU, sampled in Ares: some 85 KB read a pass, mostly cache misses). Kaze's objects are vanilla's
 `0x260` bytes plus a second `cameraToObject` at `0x260` (`play_sound` callers pass `marioObj + 0x260`).
 The save buffer isn't hashed.
 

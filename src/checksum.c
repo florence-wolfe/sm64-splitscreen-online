@@ -20,6 +20,12 @@ static const struct {
     { 0x60, 0x260 },
 };
 
+/* Objects are hashed an eighth of the pool's slots a tick (slot % OBJECT_SLICES == tick % OBJECT_SLICES),
+ * so the whole pool every 8 ticks: hashing every active object every tick read about 85 KB a pass in
+ * HMC, mostly cache misses, about 4 ms of the 33. A lasting difference in an object still shows within
+ * 8 ticks; the players and the random seed are hashed every tick. */
+#define OBJECT_SLICES 8
+
 static u16 last_tick;
 static u32 last_action;
 static u32 last_rooms;
@@ -50,14 +56,16 @@ void checksum_report(void) {
     const void *modes = modes_state(&modes_bytes);
     mario = hash_words(mario, modes, modes_bytes);
 #endif
-    u32 objects = 0x811C9DC5;
     u32 active = 0;
     for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        active += *(const s16 *)(gObjectPool + i * OBJECT_SIZE + OBJ_ACTIVE_FLAGS) & ACTIVE_FLAG_ACTIVE;
+    }
+    u32 objects = 0x811C9DC5;
+    for (u32 i = tick % OBJECT_SLICES; i < OBJECT_POOL_CAPACITY; i += OBJECT_SLICES) {
         const u8 *obj = gObjectPool + i * OBJECT_SIZE;
         if (!(*(const s16 *)(obj + OBJ_ACTIVE_FLAGS) & ACTIVE_FLAG_ACTIVE)) {
             continue;
         }
-        active++;
         objects = hash_words(objects, (const u8 *)&i, 4);
         for (u32 r = 0; r < sizeof(object_ranges) / sizeof(object_ranges[0]); r++) {
             objects = hash_words(objects, obj + object_ranges[r].start,

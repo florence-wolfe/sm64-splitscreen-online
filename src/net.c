@@ -10,7 +10,7 @@
 #include "view.h"
 
 /* Both consoles must agree on this (checked when they connect). */
-#define NET_PROTOCOL 6
+#define NET_PROTOCOL 7
 #define REMOTE_PLAYER (1 - LOCAL_PLAYER)
 
 /* Inputs are kept by pass in rings this long. The other console can be up to this console's input

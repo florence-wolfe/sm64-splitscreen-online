@@ -170,12 +170,17 @@ The console's state hashes matched the same ROM's in Ares on every one of the ru
   (`0x801D4AC4`, a loop over the player count with y = `0xDE / (i + 1) - 8i`), power meter
   (`0x801D49B8`, a0 = player; `render_dl_power_meter` `0x801D459C` puts it at y = `y0 / (p + 1) -
   19p`), and camera status (`0x801D4F28`, y = `120p + 0x60`). Single-view builds point the lives and
-  camera status calls at `src/hud.c`, which draws only the local player at full-screen spots (lives at
-  player 1's spot, camera status at player 2's), drop the second power-meter call, and patch the
-  meter's y to `y0` for every player. The coin count (`0x801D4C38`, both players' coins added) is
+  camera status calls at `src/hud.c`, which draws only the local player, where vanilla draws them (lives at
+  x 22 and camera status at 266, 205, where Kaze has 4 and 282, 216; the top row at vanilla's y 209
+  instead of his `0xDE`), drop the second power-meter call, and patch the
+  meter's y to `y0` for every player. Kaze also shrank the meter's model to fit half the screen
+  (`dl_power_meter_base`'s vertices at `0x03029400` 22 either side of the middle instead of 32, the
+  health wedges' at `0x03029530` 12 instead of 16); `src/hud.c` writes vanilla's back before drawing it. The coin count (`0x801D4C38`, both players' coins added) is
   drawn once at the right edge on the line between the halves (x `0xFC`, y `0x67`); single-view builds
-  move it to the top row at vanilla's x (168). Stars (`0x801D4CA0`) are already at the top right (x
-  `0xFC`, y `0xDE`). Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
+  move it to vanilla's spot in the top row (x 168, y 209). Stars (`0x801D4CA0`) are at the top right (x
+  `0xFC`, y `0xDE`), 10 further right than vanilla's, with the cross even at 100 stars and more, so a
+  three-digit count's last digit is cut off at the screen's edge; single-view builds draw them with
+  `src/hud.c` at vanilla's x (242), dropping the cross at 100 as vanilla does. Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
   head, `0x80220618` `*`, `0x8022061C` `%d`; `print_text` `0x801CA844`, `print_text_fmt_int`
   `0x801CA640`, `render_hud_tex_lut` `0x801D4250`, `render_hud_small_tex_lut` `0x801D4338`.
 - Rooms: `geo_switch_area` is `0x8019E7B8`, the callback of the `GEO_SWITCH_CASE` commands at ROM

@@ -65,13 +65,13 @@ SINGLE_VIEW_WORD_PATCHES = (
     (0x8021A600, 0x0000001A, 0x0000008C, "player 1's power meter x 26 -> 140"),
     (0x8021A60C, 0x0000001A, 0x0000008C, "player 2's power meter x 26 -> 140"),
     # render_hud_coins draws the shared coin count at the right edge on the line between the halves
-    # (y 0x67); move it to the top row, at vanilla's x (168, 184, 198), between lives and stars.
+    # (y 0x67); move it to vanilla's spot in the top row (x 168, 184, 198, y 209), between lives and stars.
     (0x801D4C48, 0x240400FC, 0x240400A8, "coins: coin glyph x 0xFC -> 168"),
-    (0x801D4C50, 0x24050067, 0x240500DE, "coins: coin glyph y 0x67 -> 0xDE"),
+    (0x801D4C50, 0x24050067, 0x240500D1, "coins: coin glyph y 0x67 -> 209"),
     (0x801D4C5C, 0x2404010C, 0x240400B8, "coins: cross x 0x10C -> 184"),
-    (0x801D4C64, 0x24050067, 0x240500DE, "coins: cross y 0x67 -> 0xDE"),
+    (0x801D4C64, 0x24050067, 0x240500D1, "coins: cross y 0x67 -> 209"),
     (0x801D4C80, 0x2404011A, 0x240400C6, "coins: count x 0x11A -> 198"),
-    (0x801D4C84, 0x24050067, 0x240500DE, "coins: count y 0x67 -> 0xDE"),
+    (0x801D4C84, 0x24050067, 0x240500D1, "coins: count y 0x67 -> 209"),
 )
 
 # Single-view HUD (src/hud.c): calls in render_hud.
@@ -79,6 +79,7 @@ SINGLE_VIEW_CALL_HOOKS = (
     (0x801D51C0, 0x801D4AC4, "hud_lives"),          # render_hud_mario_lives
     (0x801D5210, 0x801D49B8, "hud_power_meter"),    # render_hud_power_meter(0)
     (0x801D5220, 0x801D4F28, "hud_camera_status"),  # render_hud_camera_status
+    (0x801D51E8, 0x801D4CA0, "hud_stars"),          # render_hud_stars
 )
 
 # Net and local builds (src/notice.c): display_and_vsync's two osViSwapBuffer calls, so text can be drawn

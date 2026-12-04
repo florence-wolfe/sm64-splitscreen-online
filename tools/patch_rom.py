@@ -84,6 +84,38 @@ SINGLE_VIEW_CALL_HOOKS = (
 
 # Net and local builds (src/notice.c): display_and_vsync's two osViSwapBuffer calls, so text can be drawn
 # into each finished frame before it's shown.
+# Whose stars (src/stars.c), in single-view builds: the boot's save_file_load_all, save_file_do_save's
+# write_eeprom_data, the file select's save_file_copy and the act selector's print_act_selector_strings
+# call the blob, and so does INTERACT_STAR_OR_KEY's entry in the interaction handler table (0x80215940).
+STAR_OWNER_CALL_HOOKS = (
+    (0x80153B74, 0x8017B3F0, "stars_load_all"),
+    (0x8017B2F8, 0x8017AE18, "stars_write_file"),
+    (0x8041FEB0, 0x8017B378, "stars_copy_file"),
+    (0x80424628, 0x804242D0, "hud_act_selector_strings"),  # geo_act_selector_strings
+)
+STAR_OWNER_DATA_POINTERS = (
+    (0xC5954, 0x801587A0, "stars_interact_star_or_key"),  # was interact_star_or_key
+)
+# SM64's libultra knows only the 4 kbit EEPROM. osEepromRead and osEepromWrite want the EEPROM's type to
+# be exactly CONT_EEPROM (0x8000); a 16 kbit one is 0xC000, and they then return without releasing the
+# SI, so the next controller read waits forever (the game hangs at boot). They now take any EEPROM.
+# And the EEPROM functions refuse blocks past 64, a 4 kbit EEPROM's last (vanilla's save fills 0-63);
+# the owners are in blocks 64-79 of a 16 kbit one.
+STAR_OWNER_WORD_PATCHES = (
+    (0x80210A80, 0x34018000, 0x33398000, "osEepromWrite: ori at, zero, 0x8000 -> andi t9, t9, 0x8000"),
+    (0x80210A84, 0x13210003, 0x17200003, "osEepromWrite: beq t9, at -> bnez t9"),
+    (0x802110E4, 0x34018000, 0x33398000, "osEepromRead: ori at, zero, 0x8000 -> andi t9, t9, 0x8000"),
+    (0x802110E8, 0x13210003, 0x17200003, "osEepromRead: beq t9, at -> bnez t9"),
+    (0x8020C5D4, 0x29C10041, 0x29C10100, "osEepromLongRead: slti at, t6, 0x41 -> 0x100"),
+    (0x8020C714, 0x29C10041, 0x29C10100, "osEepromLongWrite: slti at, t6, 0x41 -> 0x100"),
+    (0x80211094, 0x29E10041, 0x29E10100, "osEepromRead: slti at, t7, 0x41 -> 0x100"),
+    (0x80210A34, 0x29E10041, 0x29E10100, "osEepromWrite: slti at, t7, 0x41 -> 0x100"),
+)
+# The header's game ID and version byte as the homebrew ROM header has them, which flashcart menus,
+# sc64deployer and emulators read for the save type: "ED", then 2 (16 kbit EEPROM) in the version byte's
+# top nibble. Kaze's are SM64's ("SM", version 0: a 4 kbit EEPROM). The region stays "E".
+STAR_OWNER_HEADER = (0x3C, b"SME\x00", b"EDE\x20")
+
 NOTICE_CALL_HOOKS = (
     (0x80152B88, 0x8020B930, "notice_swap"),
     (0x80152BB8, 0x8020B930, "notice_swap"),
@@ -346,8 +378,9 @@ def main():
         if not args.no_room_fix:
             data_pointers += FIXED_TICK_DATA_POINTERS
     if args.single_view:
-        call_hooks += SINGLE_VIEW_CALL_HOOKS
-        word_patches += SINGLE_VIEW_WORD_PATCHES
+        call_hooks += SINGLE_VIEW_CALL_HOOKS + STAR_OWNER_CALL_HOOKS
+        word_patches += SINGLE_VIEW_WORD_PATCHES + STAR_OWNER_WORD_PATCHES
+        data_pointers += STAR_OWNER_DATA_POINTERS
     if args.notices:
         call_hooks += NOTICE_CALL_HOOKS
     if args.modes:
@@ -375,7 +408,7 @@ def main():
                 struct.pack(">II", j(address, blob_function(name)), 0), f"replace function with {name}")
     for offset, original, name in data_pointers:
         replace(rom, offset, struct.pack(">I", original), struct.pack(">I", blob_function(name)),
-                f"geo layout pointer to {name}")
+                f"data pointer to {name}")
     if args.transplant:
         meta = json.load(open(args.transplant + ".json"))
         code = open(args.transplant + ".bin", "rb").read()
@@ -396,6 +429,8 @@ def main():
             replace(rom, at, CREDIT, b"", "title credit")
         replace(rom, *CRASH_REQUEST, "crash screen request")
 
+    if args.single_view:
+        replace(rom, STAR_OWNER_HEADER[0], *STAR_OWNER_HEADER[1:], "header: a 16 kbit EEPROM")
     rom[0x10:0x18] = struct.pack(">II", *cic_6102_crc(rom))
     open(args.out, "wb").write(rom)
     print(f"wrote {args.out}: loader {len(loader)} bytes, blob {len(blob)} of {args.blob_size} bytes")

@@ -179,8 +179,12 @@ The console's state hashes matched the same ROM's in Ares on every one of the ru
   drawn once at the right edge on the line between the halves (x `0xFC`, y `0x67`); single-view builds
   move it to vanilla's spot in the top row (x 168, y 209). Stars (`0x801D4CA0`) are at the top right (x
   `0xFC`, y `0xDE`), 10 further right than vanilla's, with the cross even at 100 stars and more, so a
-  three-digit count's last digit is cut off at the screen's edge; single-view builds draw them with
-  `src/hud.c` at vanilla's x (242), dropping the cross at 100 as vanilla does. Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
+  three-digit count's last digit is cut off at the screen's edge; single-view builds draw two counts
+  with `src/hud.c` at vanilla's x (242), dropping the cross at 100 as vanilla does: player 1's stars
+  with a red star in the top row, player 2's with a green one under it (y 192), each star
+  `print_hud_lut_string` (`0x801CB84C`, glyph 53 of the HUD font) between `dl_rgba16_text_begin`
+  (`0x02011AC0`) and `dl_rgba16_text_end` (`0x02011B28`), tinted by the environment colour (see "Whose
+  stars"). Text glyph strings: `0x80220610` Mario head, `0x80220614` Luigi
   head, `0x80220618` `*`, `0x8022061C` `%d`; `print_text` `0x801CA844`, `print_text_fmt_int`
   `0x801CA640`, `render_hud_tex_lut` `0x801D4250`, `render_hud_small_tex_lut` `0x801D4338`.
 - Rooms: `geo_switch_area` is `0x8019E7B8`, the callback of the `GEO_SWITCH_CASE` commands at ROM
@@ -290,6 +294,44 @@ checked in Ares where noted. Levels, courses and acts are numbered as in vanilla
   turned into a bubble without the level ending.
 - Marking a star of the course in `gSaveBuffer` stopped Bob-omb Battlefield's intro dialog, which
   also confirms the buffer's address and layout.
+
+### Whose stars (src/stars.c)
+
+Single-view builds keep, per save file, a bit per star for "player 2 got it" (26 bytes: the courses'
+`courseStars` bits 0-6, then the castle's flag bits 24-30), set when the star goes into the save.
+`INTERACT_STAR_OR_KEY`'s entry in the interaction handler table (`0x80215950`: type `0x1000`,
+`interact_star_or_key` `0x801587A0`) points to `stars_interact_star_or_key`, which compares the file's
+stars before and after. They go to the cartridge as a 32-byte record per file (magic `0x4C47`, the 26
+bytes, a byte sum) in blocks 64-79 of a 16 kbit EEPROM, written after the file when `save_file_do_save`
+(`0x8017B2A8`) writes it (its `write_eeprom_data` call at `0x8017B2F8`), only when it changed; read after
+`save_file_load_all` at boot (`0x80153B74`); copied with the file by the file select's `save_file_copy`
+(`0x8017B378`, called at `0x8041FEB0`). `save_file_erase` is `0x8017B320`.
+
+SM64's libultra only knows the 4 kbit EEPROM:
+- `osEepromProbe` (`0x8020BFB0`, its result in `gEepromProbe` `0x80223281`) answers 1 for both sizes;
+  `src/stars.c` reads the status itself (`__osSiGetAccess` `0x80210820`, `__osEepStatus` `0x80210CDC`,
+  `__osSiRelAccess` `0x80210864`): type `0xC000` is 16 kbit, `0x8000` 4 kbit.
+- `osEepromRead` (`0x80211080`) and `osEepromWrite` (`0x80210A20`) want the type to be exactly `0x8000`
+  and otherwise return without releasing the SI, so the next controller read waits forever: on a 16
+  kbit EEPROM the game hangs at boot, before its first frame (seen in Ares). The patcher makes them
+  test the bit (`andi t9, t9, 0x8000; bnez`).
+- They and `osEepromLongRead`/`osEepromLongWrite` (`0x8020C5C0`, `0x8020C700`) refuse blocks past 64
+  (`slti ..., 0x41`); the patcher raises that to 256.
+- `read_eeprom_data` and `write_eeprom_data` (`0x8017AD78`, `0x8017AE18`) take the block from the
+  buffer's offset in `gSaveBuffer`, through the SI queue `0x80223178`.
+
+The act selector (menu segment): `geo_act_selector_strings`' call to `print_act_selector_strings`
+(`0x804242D0`, called at `0x80424628`) goes to `hud_act_selector_strings` (`src/hud.c`), which then draws
+the owner's head (HUD font glyph 52, Mario's, or 55, Luigi's, where vanilla has the beta key) 16 by 16
+over each collected act's number. The numbers are vanilla's: `print_menu_generic_string` (`0x801CBA90`)
+at x `34 * act - 17 * sVisibleStars + 139`, y 38, with `sVisibleStars` at `0x80458882` (s8);
+`gCurrCourseNum` is `0x80223E26`.
+
+The header says which EEPROM: game ID `ED` with the save type in the version byte's top nibble (2:
+16 kbit), the homebrew header that flashcart menus, `sc64deployer` and Ares read. With it, Ares makes
+a 2 KiB `.eeprom`; Kaze's `SM` gets 4 kbit. Checked in Ares: player 2 grabbing TTC's first star (moved
+onto them) counted as theirs, the record written when the save menu saved, and read back after a
+reboot (counts 0 and 1); the network replay's hashes are unchanged.
 
 ### What building HORSE turned up (src/modes.c)
 

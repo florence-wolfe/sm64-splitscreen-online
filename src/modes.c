@@ -1507,6 +1507,10 @@ s32 modes_solo_player(void) {
     return h.horse && (h.state == WARP || h.state == RUN) ? h.runner : -1;
 }
 
+int modes_horse(void) {
+    return h.horse;
+}
+
 const void *modes_state(u32 *bytes) {
     *bytes = sizeof(h) & ~3u;
     return &h;

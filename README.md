@@ -14,6 +14,12 @@ Not on hardware yet. What works, in Ares:
 - **Single view:** `VIEW=1` / `VIEW=2` builds draw only that player's camera and HUD, full screen. The
   two builds produce identical game state for all 3688 ticks of the recorded castle route (grounds,
   castle rooms, basement door, Bob-omb Battlefield).
+- **Whose stars:** single-view builds show two star counts, player 1's with a red star and player 2's
+  under it with a green one, and the act selector shows the head of whoever got each star over its
+  number. A star belongs to whoever first collects it; stars from before count as
+  player 1's. The owners are saved with the file on a 16 kbit EEPROM, which the ROM's header asks for
+  (on a flashcart whose menu sets the save type by hand, pick EEPROM 16k); with a 4 kbit one they last
+  until the console is turned off.
 - **Lockstep netplay in Ares, computer to computer:** a `NET=1` ROM, the same for either player,
   exchanges inputs and per-tick state hashes with the other console through the `sm64-online` app
   on each computer, which links to its console and talks UDP straight to the other app, picking each
@@ -232,7 +238,8 @@ has every address and how it was found.
   script (logic), `render_game`, and `display_and_vsync`.
 - `src/tick.c` runs exactly one logic tick per pass, updates both players' cameras every tick, and paces
   the loop at 30 passes a second.
-- `src/view.c` and `src/hud.c` draw one player's view and HUD in single-view builds.
+- `src/view.c` and `src/hud.c` draw one player's view and HUD in single-view builds; `src/stars.c` keeps
+  whose stars are whose.
 - `src/room.c` keeps both players' rooms updated whichever view is drawn (Kaze computes a player's
   room while drawing their view).
 - `src/render_state.c` undoes drawing's changes to objects' animation state (`oAnimState`), which

@@ -20,5 +20,8 @@ u32 modes_view_player(u32 local);
  * so both consoles agree. */
 s32 modes_solo_player(void);
 
+/* Whether HORSE is on: the game is on HORSE's save, not the player's. */
+int modes_horse(void);
+
 /* The modes' state, for the state hash: the same on both consoles. */
 const void *modes_state(u32 *bytes);

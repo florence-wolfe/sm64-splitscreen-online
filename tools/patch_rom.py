@@ -197,6 +197,8 @@ VANILLA_DIALOG_FUNCTION_REPLACEMENTS = (
     (0x8016035C, (0x27BDFFE0, 0xAFBF001C), "vanilla_act_reading_sign"),
     # King Bob-omb's first action without its dialog.
     (0x801A55E4, (0x27BDFFE0, 0xAFB00018), "vanilla_king_bobomb_act_0"),
+    # Toads talking as Mario comes near, rather than when he talks to them.
+    (0x80178D68, (0x3C038025, 0x2463A5E8), "vanilla_toad_message_opaque"),
 )
 
 # Dead code after the game loop's unconditional branch back: 6 nops, the never-reached epilogue, 2 nops.

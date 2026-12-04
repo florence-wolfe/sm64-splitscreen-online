@@ -390,6 +390,35 @@ s32 vanilla_cur_obj_update_dialog_with_cutscene(s32 actionArg, s32 dialogFlags, 
     return dialogResponse;
 }
 
+/* A Toad that has faded in. Kaze's starts talking as soon as Mario is within 700 (and again each time he
+ * comes back), since his interact_text never let Mario talk to NPCs; vanilla's waits for check_npc_talk,
+ * a player pressing A or B at him. */
+#define O_TOAD_MESSAGE_RECENTLY_TALKED 0x10C
+#define O_TOAD_MESSAGE_STATE 0x110
+#define O_INTERACT_STATUS 0x134
+#define O_DISTANCE_TO_MARIO 0x15C
+#define O_INTERACTION_SUBTYPE 0x190
+#define TOAD_MESSAGE_FADING 3
+#define TOAD_MESSAGE_TALKING 4
+#define INT_SUBTYPE_NPC (1 << 14)
+#define INT_STATUS_INTERACTED (1 << 15)
+
+void play_toads_jingle(void);
+
+void vanilla_toad_message_opaque(void) {
+    u8 *o = gCurrentObject;
+    if (FIELD(f32, o, O_DISTANCE_TO_MARIO) > 700.0f) {
+        FIELD(s32, o, O_TOAD_MESSAGE_STATE) = TOAD_MESSAGE_FADING;
+    } else if (!FIELD(s32, o, O_TOAD_MESSAGE_RECENTLY_TALKED)) {
+        FIELD(s32, o, O_INTERACTION_SUBTYPE) = INT_SUBTYPE_NPC;
+        if (FIELD(s32, o, O_INTERACT_STATUS) & INT_STATUS_INTERACTED) {
+            FIELD(s32, o, O_INTERACT_STATUS) = 0;
+            FIELD(s32, o, O_TOAD_MESSAGE_STATE) = TOAD_MESSAGE_TALKING;
+            play_toads_jingle();
+        }
+    }
+}
+
 /* King Bob-omb's first action, vanilla's with Kaze's per-player boss camera focus: Kaze dropped the
  * dialog before the fight ("You've got some nerve...") and went straight to it. */
 #define O_FLAGS 0x8C

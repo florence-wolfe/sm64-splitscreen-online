@@ -47,6 +47,7 @@ gDialogID                = 0x80219484;
 play_sound_if_no_flag    = 0x8015B148;
 set_mario_animation      = 0x8015AC00;
 create_dialog_inverted_box = 0x801CC5D8;
+play_toads_jingle        = 0x8020A124; /* called by Kaze's toad_message_opaque */
 vec3f_copy               = 0x80283800;
 vec3s_set                = 0x80283910;
 gSecondCameraFocus       = 0x80215F38;

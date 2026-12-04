@@ -423,6 +423,7 @@ doors and warp pipes for two. These are gameplay changes, with what `--vanilla-g
 | `act_reading_sign` (`0x8016035C`) | vanilla's, per-player camera | camera cutscene and time stop | `src/vanilla.c`, without them |
 | the cannon Bob-omb (`bobomb_buddy_act_idle`, `_act_talk`, `_cannon_dialog`) | opens the cannon when Mario comes within 200 units, no text | talks when spoken to, then opens it | transplant |
 | Koopa the Quick (`koopa_the_quick_act_show_init_text`, `_act_after_race`, `obj_begin_race`) | races at once, no text | asks first, holds Mario until the gun | transplant |
+| `toad_message_opaque` (`0x80178D68`) | a Toad talks as soon as Mario is within 700 (again each time he comes back) | talks when spoken to (`INT_STATUS_INTERACTED`) | `src/vanilla.c` |
 | `king_bobomb_act_0` (`0x801A55E4`) | fights at once; boss camera focus per player (`0x80215F38`, `+4`) | "You've got some nerve" first | `src/vanilla.c`, focus kept per player |
 | signs (vanilla's `bhvMessagePanel`, `bhvSignOnWall`) | none: no sign behaviors in the ROM and no signposts or signs on walls in the levels (vanilla's 83 and 8), though the signpost's model (`0x7C`) and collision (`0x0302DD80`) are still there | readable signs | `src/signs.c` spawns vanilla's from `src/signs_list.h` (`tools/vanilla_signs.py`, from the decomp) |
 | `act_sleeping` (`0x8016824C`) | no snoring, music not lowered | snores, lowers the music | `src/vanilla.c` |

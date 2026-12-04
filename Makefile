@@ -72,8 +72,9 @@ ifeq ($(ROOM_FIX),0)
 PATCH_FLAGS += --no-room-fix
 endif
 
-# NET=1 and LOCAL=1 builds have NPC dialogs and signs (src/vanilla.c), with the vanilla NPC code they
-# need (vanilla/transplant.bin, made by tools/kaze_audit/transplant.py); VANILLA_DIALOGS=0 keeps Kaze's.
+# NET=1 and LOCAL=1 builds have NPC dialogs and signs (src/vanilla.c, and src/signs.c for the signs Kaze
+# left out of the levels), with the vanilla NPC code they need (vanilla/transplant.bin, made by
+# tools/kaze_audit/transplant.py); VANILLA_DIALOGS=0 keeps Kaze's.
 VANILLA_DIALOGS ?= 1
 VANILLA_TRANSPLANT_RAM := 0x80271000
 VANILLA_TRANSPLANT_ROM := 0x7F0000

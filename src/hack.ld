@@ -25,6 +25,15 @@ gHudIntFormat            = 0x8022061C;
 gHudStarText             = 0x8022062C;
 gHudFlash                = 0x802196E4;
 gHudDisplayStars         = 0x8022358C;
+/* Signs (src/signs.c): spawning an object as spawn_object_at_origin (0x8019F528) does. */
+create_object            = 0x801C17B0;
+geo_obj_init             = 0x802867C8;
+obj_set_pos              = 0x8019F1EC;
+obj_set_angle            = 0x8019F238;
+load_object_collision_model = 0x8028C304;
+gLoadedGraphNodes        = 0x80215DC4;
+gVec3fZero               = 0x8028DFE0;
+gVec3sZero               = 0x8028DFEC;
 gDisplayListHead         = 0x80223274;
 level_script_execute     = 0x80289CAC;
 find_wall_collisions     = 0x8028A3A0;

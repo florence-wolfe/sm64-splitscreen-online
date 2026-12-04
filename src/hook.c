@@ -9,6 +9,7 @@
 #include "perf.h"
 #include "render_state.h"
 #include "replay.h"
+#include "signs.h"
 #include "tick.h"
 #include "title.h"
 #include "view.h"
@@ -86,6 +87,9 @@ void hook_controller_read(OSContPad *pads) {
 #endif
 #ifdef MODES
     modes_pass(pads);
+#endif
+#ifdef VANILLA_TRANSPLANT
+    signs_pass();
 #endif
 }
 

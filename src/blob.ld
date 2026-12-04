@@ -7,6 +7,9 @@ INCLUDE hack.ld
 SECTIONS
 {
     . = BLOB_RAM;
+    /* First, so its address doesn't move with the code: data game objects point at (src/signs.c's
+     * behaviors), which the state hashes take in, so builds with different code still hash alike. */
+    .fixed : { *(.fixed) }
     .text : { *(.text .text.*) }
     .rodata : { *(.rodata .rodata.*) }
     .data : { *(.data .data.*) *(.sdata .sdata.*) }

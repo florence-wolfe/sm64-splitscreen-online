@@ -30,10 +30,14 @@ LINK ?= ares
 # LOCAL=1 (not with NET=1) leaves out the player 2 mirror: player 2 plays from controller 2, as in
 # Kaze's hack, for trying things on one console or in one Ares.
 LOCAL ?= 0
+# QUICK_DISPLAY=1 shows each pass's frame at the end of that pass instead of the next, when the RDP
+# finishes it in time (src/display.c): a pass (33 ms) less between the controller and the screen. For
+# single-view builds: NET=1, or LOCAL=1 with VIEW.
+QUICK_DISPLAY ?= 0
 # Net and local builds take vanilla's HUD font (its D) from Super Mario 64 (USA) (tools/patch_rom.py).
 VANILLA ?= vanilla.z64
 VANILLA_FONT_ROM := 0x7E0000
-BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net$(if $(filter sc64,$(LINK)),-sc64))$(if $(filter 1,$(LOCAL)),/local)$(if $(VIEW),/view$(VIEW))
+BUILD_DIR := build$(if $(filter 1,$(AUTOPLAY)),/autoplay)$(if $(filter 1,$(RECORD)),/record)$(if $(REPLAY),/replay-$(basename $(notdir $(REPLAY))))$(if $(filter 0,$(FIXED_TICKS)),/realtime)$(if $(filter 0,$(ROOM_FIX)),/no-room-fix)$(if $(filter 1,$(NET)),/net$(if $(filter sc64,$(LINK)),-sc64))$(if $(filter 1,$(LOCAL)),/local)$(if $(VIEW),/view$(VIEW))$(if $(filter 1,$(QUICK_DISPLAY)),/quick-display)
 OUT := $(BUILD_DIR)/sm64-splitscreen-online.z64
 
 CC      := mips64-elf-gcc
@@ -115,6 +119,13 @@ endif
 CFLAGS += -DLOCAL -DMODES -DVANILLA_FONT_ROM=$(VANILLA_FONT_ROM)
 PATCH_FLAGS += --credit --notices --modes --vanilla-gameplay --vanilla $(VANILLA) --vanilla-font-rom $(VANILLA_FONT_ROM)
 VANILLA_INPUTS := $(VANILLA)
+endif
+
+ifeq ($(QUICK_DISPLAY),1)
+ifeq ($(NET)$(if $(and $(filter 1,$(LOCAL)),$(VIEW)),1),0)
+$(error QUICK_DISPLAY=1 is for single-view builds: NET=1, or LOCAL=1 with VIEW)
+endif
+CFLAGS += -DQUICK_DISPLAY
 endif
 
 ifeq ($(AUTOPLAY),1)

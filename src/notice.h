@@ -32,5 +32,10 @@ void notice_label(u32 slot, u32 x, u32 y, int right_aligned, const char *text);
 void notice_backdrop(u32 min_width);
 
 /* In place of the game's osViSwapBuffer calls in display_and_vsync (tools/patch_rom.py): draws the
- * shown text, if any, into the finished frame, then shows it. */
+ * shown text, if any, into the finished frame, then shows it; in QUICK_DISPLAY builds then this pass's
+ * frame as well, once it's finished, if it can still go up in time (src/display.c). */
 void notice_swap(void *framebuffer);
+
+/* QUICK_DISPLAY builds, after the logic: the last pass's frame, with the shown text, if it missed its
+ * video frame and is finished now (src/display.c). */
+void notice_late_frame(void);

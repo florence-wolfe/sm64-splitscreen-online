@@ -14,6 +14,7 @@
  * waiting screen turns it back on; the game never blanks it again. */
 #if defined(NET) || defined(MODES)
 #include "notice.h"
+#include "display.h"
 #include "pi.h"
 
 #define VI_STATUS (*(volatile u32 *)0xA4400000)
@@ -36,7 +37,6 @@
 #define WHITE 0xFFFF     /* RGBA5551 */
 #define BLACK 0x0001
 
-extern u32 gPhysicalFrameBuffers[3];
 extern u32 gSegmentTable[];
 extern u32 *gDisplayListHead;
 void *segmented_to_virtual(u32 address);
@@ -357,7 +357,8 @@ void notice_backdrop(u32 min_width) {
     gDisplayListHead = dl + 14;
 }
 
-void notice_swap(void *framebuffer) {
+/* Draws the shown text into a finished frame and shows it. */
+static void show(void *framebuffer) {
     for (u32 i = 0; i < overlay_count; i++) {
         u32 y = overlay_top + i * LINE_HEIGHT;
         if (y + GLYPH_SIZE <= LINES) {
@@ -370,9 +371,32 @@ void notice_swap(void *framebuffer) {
         }
     }
     if (shown_frames > 0) {
-        shown_frames--;
         draw_text((volatile u16 *)UNCACHED(framebuffer), WIDTH, shown_text);
     }
     osViSwapBuffer(framebuffer);
 }
+
+void notice_swap(void *framebuffer) {
+    show(framebuffer);
+#ifdef QUICK_DISPLAY
+    /* Then this pass's frame, if the RDP finishes it in time (src/display.c): of two swaps before the
+     * same video frame, the second is the one shown. */
+    void *now = display_wait_frame();
+    if (now != 0) {
+        show(now);
+    }
+#endif
+    if (shown_frames > 0) {
+        shown_frames--;
+    }
+}
+
+#ifdef QUICK_DISPLAY
+void notice_late_frame(void) {
+    void *frame = display_late_frame();
+    if (frame != 0) {
+        show(frame);
+    }
+}
+#endif
 #endif

@@ -99,6 +99,9 @@ void *hook_level_script_execute(void *cmd) {
 /* Called from inside level_script_execute, after the logic. */
 void hook_render_game(void) {
     u32 start = cpu_count();
+#ifdef QUICK_DISPLAY
+    notice_late_frame();
+#endif
 #ifdef NET
     title_subtitle();
 #endif

@@ -64,6 +64,14 @@ extern u32 gNumVblanks;
 /* Receives a message on every video frame; display_and_vsync waits on it. Opaque here. */
 extern u8 gGameVblankQueue[];
 extern void *gMainReceivedMesg;
+/* Receives a message when a frame's graphics task is done; display_and_vsync waits on it for the last
+ * pass's at the start of each pass. An OSMesgQueue: its message count is the s32 at +8. */
+extern u8 gGfxVblankQueue[];
+/* The three framebuffers (physical addresses), which one the frame being drawn goes into, and the one
+ * before it, which display_and_vsync shows at the end of the pass. */
+extern u32 gPhysicalFrameBuffers[3];
+extern u16 sRenderingFramebuffer;
+extern u16 sRenderedFramebuffer;
 
 /* play_mode_normal (0x801563B0) runs one logic tick per PLAY_TICK of osGetTime counts accumulated
  * since the last call: 1/30 s at 46.875 MHz. A tick needs more than PLAY_TICK in the accumulator. */

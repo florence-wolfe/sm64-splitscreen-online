@@ -79,6 +79,16 @@ setup in `level_script_execute` (`0x80289D48`). The microcode is vanilla's Fast3
   extra video frame unless `0x8021593C` is set (split screen) or a full-screen case applies, swaps
   framebuffers (`osViSwapBuffer`, `0x8020B930`), then waits for a video frame on the game vblank queue
   (`0x80223210`). `gNumVblanks` is at `0x802154B0`.
+- Which frame it shows: `gPhysicalFrameBuffers[sRenderedFramebuffer]` (`0x80223250`, index a u16 at
+  `0x802154D8`), while `select_framebuffer` draws into `[sRenderingFramebuffer]` (`0x802154DC`), one
+  ahead; both step on at the end of `display_and_vsync`. So, as in vanilla (`render_init` starts the
+  drawing index one ahead), the screen shows the frame the last pass drew: a frame goes up with the next
+  pass's swap, two or three video frames after the pass that drew it started, and the RDP has a whole
+  pass to finish it. The graphics task's "done" message goes to `0x80223228` when the RDP finishes, not
+  at a video frame (checked in Ares: arrivals spread over 6-50 ms after the pass starts). In Ares the
+  castle grounds' frames take the RSP and RDP 4-28 ms after the CPU hands them over at ~17 ms.
+  `QUICK_DISPLAY=1` builds (`src/display.c`) show a frame at the end of its own pass when it's finished in
+  time.
 
 ## Fixed ticks (src/tick.c)
 

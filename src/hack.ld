@@ -87,6 +87,9 @@ sMarioCamState           = 0x80215F64;
 gPlayerCameraState       = 0x80224880;
 osViSwapBuffer           = 0x8020B930;
 gPhysicalFrameBuffers    = 0x80223250;
+gGfxVblankQueue          = 0x80223228;
+sRenderingFramebuffer    = 0x802154DC;
+sRenderedFramebuffer     = 0x802154D8;
 osViBlack                = 0x8020B270;
 gSegmentTable            = 0x80223720;
 /* Levels, warps and the save, for game modes (src/modes.c). */

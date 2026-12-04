@@ -16,6 +16,8 @@ struct view_stats {
     u32 render;   /* render_game */
     u32 vsync;    /* display_and_vsync */
     u32 net;      /* net_pass */
+    u32 late;     /* frames that missed the end of their pass (QUICK_DISPLAY builds: src/display.c) */
+    u32 sooner;   /* of those, ones that went up after the next pass's logic */
 };
 
 static struct view_stats stats[2];
@@ -32,6 +34,8 @@ static u32 lse_time;
 static u32 render_time;
 static u32 vsync_time;
 static u32 net_time;
+static u32 late_frames;
+static u32 sooner_frames;
 
 /* Tenths of a millisecond, for printing as %u.%u. */
 static u32 ms10(u32 count) {
@@ -55,6 +59,9 @@ static void report_view(u32 v) {
                v, s->passes, s->ticks, s->timer, pass / 10, pass % 10, pass_max / 10, pass_max % 10,
                logic / 10, logic % 10, render / 10, render % 10, vsync / 10, vsync % 10, net / 10,
                net % 10);
+#ifdef QUICK_DISPLAY
+    isv_printf(" late=%u sooner=%u", s->late, s->sooner);
+#endif
 }
 
 static void report(void) {
@@ -81,6 +88,8 @@ void perf_pass_start(void) {
         s->render += render_time;
         s->vsync += vsync_time;
         s->net += net_time;
+        s->late += late_frames;
+        s->sooner += sooner_frames;
 #ifdef PERF_DETAIL_FROM
         if (pass_number - 1 >= PERF_DETAIL_FROM && pass_number - 1 < PERF_DETAIL_TO) {
             u32 ms = ms10(pass);
@@ -110,6 +119,16 @@ void perf_pass_start(void) {
     render_time = 0;
     vsync_time = 0;
     net_time = 0;
+    late_frames = 0;
+    sooner_frames = 0;
+}
+
+void perf_late_frame(int sooner) {
+    if (sooner) {
+        sooner_frames++;
+    } else {
+        late_frames++;
+    }
 }
 
 void perf_add(enum perf_part part, u32 count) {

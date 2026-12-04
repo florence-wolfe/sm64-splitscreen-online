@@ -98,13 +98,14 @@ library, because our code runs inside a libultra game. Other options:
   credit on the title screen. `LOCAL=1 VIEW=1`
   (`.../local/view1/`) suits HORSE: one full-screen view, which follows whoever is running.
 - `FIXED_TICKS=0` keeps Kaze's real-time logic scheduling, for comparison (`.../realtime/`).
-- `QUICK_DISPLAY=1` (with `NET=1`, or `LOCAL=1` and `VIEW`) shows each pass's frame at the end of that
-  pass when the RDP finishes it in time, instead of with the next pass's, as Kaze's game (and vanilla)
-  does: up to a pass (33 ms) less between the controller and the screen, for both players. A frame that
-  misses goes up after the next pass's logic if it's finished by then, a video frame sooner than
-  Kaze's; otherwise when Kaze's would. Only drawing changes, so it doesn't affect the game state, and
-  a quick-display console can play one without (`.../quick-display/`). The perf log's `late=N sooner=M`
-  counts frames that missed their own pass, and those shown a video frame sooner.
+- Quick display: `NET=1` builds, and `LOCAL=1` ones with `VIEW`, show each pass's frame at the end of
+  that pass when the RDP finishes it in time, instead of with the next pass's, as Kaze's game (and
+  vanilla) does: up to a pass (33 ms) less between the controller and the screen, for both players. A
+  frame that misses goes up after the next pass's logic if it's finished by then, a video frame sooner
+  than Kaze's; otherwise when Kaze's would. `QUICK_DISPLAY=0` shows each frame a pass later, as Kaze's
+  (`.../no-quick-display/`). Only drawing changes, so it doesn't affect the game state, and a console
+  with quick display can play one without. The perf log's `late=N sooner=M` counts frames that missed
+  their own pass, and those shown a video frame sooner.
 - `EXTRA_CFLAGS=...` for one-off diagnostics (rebuild from clean): `-DPERF_DETAIL_FROM=N
   -DPERF_DETAIL_TO=M` prints one line per pass in that range, `-DCHECKSUM_DUMP_TICK=N` dumps both
   MarioStates at tick N, `-DRENDER_WRITE_CHECK` reports drawing that changes an object

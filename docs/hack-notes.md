@@ -87,8 +87,8 @@ setup in `level_script_execute` (`0x80289D48`). The microcode is vanilla's Fast3
   pass to finish it. The graphics task's "done" message goes to `0x80223228` when the RDP finishes, not
   at a video frame (checked in Ares: arrivals spread over 6-50 ms after the pass starts). In Ares the
   castle grounds' frames take the RSP and RDP 4-28 ms after the CPU hands them over at ~17 ms.
-  `QUICK_DISPLAY=1` builds (`src/display.c`) show a frame at the end of its own pass when it's finished in
-  time.
+  Single-view net and local builds (`src/display.c`; not with `QUICK_DISPLAY=0`) show a frame at the end
+  of its own pass when it's finished in time.
 
 ## Fixed ticks (src/tick.c)
 

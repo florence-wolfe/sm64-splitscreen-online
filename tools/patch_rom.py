@@ -72,6 +72,21 @@ SINGLE_VIEW_WORD_PATCHES = (
     (0x801D4C64, 0x24050067, 0x240500D1, "coins: cross y 0x67 -> 209"),
     (0x801D4C80, 0x2404011A, 0x240400C6, "coins: count x 0x11A -> 198"),
     (0x801D4C84, 0x24050067, 0x240500D1, "coins: count y 0x67 -> 209"),
+    # Kaze narrowed the camera's field of view from vanilla's 45 degrees to 35, for the half-height split
+    # views; full screen, 35 shows about a quarter less each way than vanilla. Vanilla's 45 goes back
+    # wherever his code sets the field of view (each player's sFOVState, from 0x80224920): reset_camera,
+    # the pyramid top cutscenes, set_fov_45, fov_default, approach_fov_45 and set_fov_bbh.
+    (0x80188738, 0x3C01420C, 0x3C014234, "reset_camera: field of view 35 -> 45"),
+    (0x8019651C, 0x3C01420C, 0x3C014234, "pyramid top explode warp: field of view 35 -> 45"),
+    (0x8019671C, 0x3C01420C, 0x3C014234, "pyramid top explode closeup: field of view 35 -> 45"),
+    (0x8019B9AC, 0x3C01420C, 0x3C014234, "set_fov_45: 35 -> 45"),
+    (0x8019BB58, 0x3C01420C, 0x3C014234, "fov_default: step's target 35 -> 45"),
+    (0x8019BB70, 0x3C05420C, 0x3C054234, "fov_default: approach target 35 -> 45"),
+    (0x8019BBC0, 0x3C01420C, 0x3C014234, "fov_default: unused cutscene's 35 -> 45"),
+    (0x8019BCBC, 0x3C01420C, 0x3C014234, "approach_fov_45: 35 -> 45"),
+    (0x8019BD60, 0x3C01420C, 0x3C014234, "set_fov_bbh: 35 -> 45"),
+    (0x8019BD70, 0x3C01420C, 0x3C014234, "set_fov_bbh: 35 -> 45"),
+    (0x8019BD80, 0x3C01420C, 0x3C014234, "set_fov_bbh: 35 -> 45"),
 )
 
 # Single-view HUD (src/hud.c): calls in render_hud.

@@ -155,6 +155,13 @@ The console's state hashes matched the same ROM's in Ares on every one of the ru
   the same for each half: the logic leaves `gCamera` at player 2's, so both halves showed player 2's
   view until `src/view.c` pointed it at the half being drawn (`gSplitscreenView`). The order the two
   cameras update in doesn't change the game state; both consoles use player 1 then player 2.
+- Field of view: Kaze's camera sets 35 degrees wherever vanilla's sets 45 (each player's `sFOVState`,
+  `0x1C` bytes from `0x80224920`, the angle at `+4`; `reset_camera`, the pyramid top cutscenes,
+  `set_fov_45` `0x8019B9A8`, `fov_default` `0x8019BA68`, `approach_fov_45` `0x8019BC88`, `set_fov_bbh`
+  `0x8019BD48`), which suits his half-height views; `geo_camera_fov` (`0x8019BDF0`) copies it into the
+  frustum, so the geo layouts' 45 and 64 don't count. Full screen, 35 looks zoomed in; single-view
+  builds patch the 11 constants back to 45. Only drawing changes: the network replay's state hashes
+  are the same either way.
 - Drawing writes `oAnimState` (`+0xF0`), and only for objects on screen, so two consoles drawing
   different views disagree (the recorded castle route diverged at tick 2118 on a castle-grounds
   object). `geo_switch_anim_state` (`0x8019E76C`, vanilla's) resets an out-of-range state to 0 when
